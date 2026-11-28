@@ -120,7 +120,7 @@ const AdminDashboard: React.FC<Props> = ({ logs, onRefresh, dbReady, orders }) =
         #print-container .flex { display: flex; justify-content: space-between; }
         #print-container .title { font-size: 16px; margin-bottom: 5px; }
       </style>
-      <div class="center bold title">CHAZARRETA ERP</div>
+      <div class="center bold title">VL ERP</div>
       <div class="center">COMPROBANTE DE PAGO</div>
       <div class="line"></div>
       <div class="flex"><span>FECHA:</span> <span>${rDateStr}</span></div>

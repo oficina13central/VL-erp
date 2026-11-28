@@ -117,7 +117,7 @@ const DispatchView: React.FC<Props> = ({ orders, updateOrder, products, gateEntr
         #print-container .text-right { text-align: right; }
       </style>
       <div class="header">
-        <h1>CHAZARRETA</h1>
+        <h1>VL ERP</h1>
         <p>Remito de Entrega</p>
       </div>
       <div class="line"></div>

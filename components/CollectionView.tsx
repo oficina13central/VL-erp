@@ -537,7 +537,7 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
     const doc = new jsPDF();
     doc.setFontSize(20);
     doc.setTextColor(15, 23, 42);
-    doc.text('CHAZARRETA ERP', 14, 20);
+    doc.text('VL ERP', 14, 20);
     doc.setFontSize(12);
     doc.setTextColor(100, 116, 139);
     doc.text('RESUMEN DE CUENTA CORRIENTE', 14, 28);
@@ -615,7 +615,7 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
     // Header
     doc.setFontSize(22);
     doc.setTextColor(15, 23, 42);
-    doc.text('CHAZARRETA ERP', 14, 22);
+    doc.text('VL ERP', 14, 22);
     
     doc.setFontSize(14);
     doc.setTextColor(100, 116, 139);
@@ -712,7 +712,7 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
         .title { font-size: 16px; margin-bottom: 5px; }
         .item-row { margin-bottom: 3px; }
       </style>
-      <div class="center bold title">CHAZARRETA ERP</div>
+      <div class="center bold title">VL ERP</div>
       <div class="center">NOTA DE CRÉDITO</div>
       <div class="line"></div>
       <div class="flex"><span>FECHA NC:</span> <span>${cnDateStr}</span></div>
@@ -897,7 +897,7 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
         #print-container .flex { display: flex; justify-content: space-between; }
         #print-container .title { font-size: 16px; margin-bottom: 5px; }
       </style>
-      <div class="center bold title">CHAZARRETA ERP</div>
+      <div class="center bold title">VL ERP</div>
       <div class="center">COMPROBANTE DE PAGO</div>
       <div class="line"></div>
       <div class="flex"><span>FECHA:</span> <span>${dateStr}</span></div>
@@ -965,7 +965,7 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
     doc.setTextColor(255, 255, 255);
     doc.setFontSize(24);
     doc.setFont('helvetica', 'bold');
-    doc.text('CHAZARRETA', 14, 25);
+    doc.text('VL ERP', 14, 25);
     
     doc.setFontSize(10);
     doc.text('COMPROBANTE DE PAGO', 140, 25);

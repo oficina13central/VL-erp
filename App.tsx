@@ -23,7 +23,12 @@ import {
   Database,
   Package,
   BarChart3,
-  Loader2
+  Loader2,
+  Mail,
+  Lock,
+  Eye,
+  EyeOff,
+  ShieldCheck
 } from 'lucide-react';
 
 import { UserRole, Order, Customer, OrderStatus, GateEntry, AuditLog, Product, PriceList, OrderStatusLabels, CreditNote, CreditNoteItem, AppUser, CustomerType, TaxCondition, DocumentType } from './types';
@@ -513,11 +518,11 @@ const App: React.FC = () => {
 
           <div className={`p-8 mb-4 ${isSidebarCollapsed ? 'px-4' : ''}`}>
             <div className="flex items-center space-x-3">
-              <div className="w-10 h-10 bg-gradient-to-tr from-blue-600 to-indigo-600 rounded-xl flex items-center justify-center text-white font-black text-xl shrink-0">C</div>
+              <div className="w-10 h-10 bg-gradient-to-tr from-blue-600 to-indigo-500 rounded-xl flex items-center justify-center text-white font-black text-sm tracking-tighter shadow-lg shadow-blue-600/30 shrink-0">VL</div>
               {!isSidebarCollapsed && (
                 <div className="animate-in fade-in duration-300">
-                  <span className="font-black text-white tracking-tighter text-xl block leading-none">CHAZARRETA</span>
-                  <span className="text-[10px] font-bold text-blue-500 tracking-widest uppercase">Management System</span>
+                  <span className="font-black text-white tracking-tight text-lg block leading-none">VL <span className="text-blue-400">ERP</span></span>
+                  <span className="text-[10px] font-bold text-slate-400 tracking-widest uppercase">Gestión Integral</span>
                 </div>
               )}
             </div>
@@ -794,6 +799,7 @@ const Login: React.FC<{
   const [cuit, setCuit] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<UserRole>(UserRole.DISTRIBUTOR);
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -917,152 +923,245 @@ const Login: React.FC<{
   };
 
   return (
-    <div className="min-h-screen bg-[#0f172a] flex items-center justify-center p-6 bg-[radial-gradient(circle_at_top_right,_var(--tw-gradient-stops))] from-blue-900/20 via-slate-900 to-slate-900">
-      <div className="bg-white/95 backdrop-blur-xl rounded-[2.5rem] shadow-2xl w-full max-w-lg p-10 border border-white/20">
-        <div className="text-center mb-8">
-          <div className="bg-gradient-to-br from-blue-600 to-indigo-700 text-white w-20 h-20 rounded-3xl flex items-center justify-center mx-auto mb-6 shadow-2xl shadow-blue-500/30 transform rotate-3">
-            <Warehouse size={40} />
+    <div className="min-h-screen bg-[#070b14] flex flex-col lg:flex-row">
+      {/* Panel Izquierdo Corporativo */}
+      <div className="hidden lg:flex lg:w-[46%] relative overflow-hidden bg-gradient-to-br from-[#0b1222] via-[#0f172a] to-[#0b132b] p-14 flex-col justify-between border-r border-white/5">
+        <div className="absolute -top-24 -left-24 w-96 h-96 bg-blue-600/20 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute -bottom-24 -right-24 w-96 h-96 bg-indigo-600/20 rounded-full blur-3xl pointer-events-none" />
+
+        <div className="relative z-10 flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white font-black text-base tracking-tighter shadow-lg shadow-blue-600/30">
+            VL
           </div>
-          <h1 className="text-4xl font-black text-slate-800 tracking-tight mb-2 uppercase">CHAZARRETA <span className="text-blue-600">ERP</span></h1>
-          <p className="text-slate-500 font-medium">{isRegistering ? 'Cree su cuenta de acceso' : 'Inicie sesión para continuar'}</p>
+          <div>
+            <span className="text-white font-black tracking-tight text-xl block leading-none">VL <span className="text-blue-400">ERP</span></span>
+            <span className="text-[10px] font-bold uppercase tracking-[0.22em] text-slate-400">Suite de Gestión</span>
+          </div>
         </div>
 
-        {error && (
-          <div className="mb-6 p-4 bg-red-50 border border-red-200 text-red-600 rounded-2xl text-xs font-bold uppercase tracking-widest text-center flex items-center justify-center gap-2">
-            <AlertCircle size={16} /> {error}
-          </div>
-        )}
-
-        {success && (
-          <div className="mb-6 p-4 bg-emerald-50 border border-emerald-200 text-emerald-600 rounded-2xl text-xs font-bold uppercase tracking-widest text-center flex items-center justify-center gap-2">
-            <CheckCircle2 size={16} /> {success}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="relative z-10 space-y-8 max-w-md">
           <div>
-            <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 ml-4">Correo Electrónico</label>
-            <input 
-              type="email" 
-              required
-              value={email}
-              onChange={e => setEmail(e.target.value)}
-              className="w-full px-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none font-bold transition-all"
-              placeholder="ejemplo@correo.com"
-            />
+            <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-400/20 text-blue-300 text-[10px] font-bold uppercase tracking-widest mb-5">
+              <ShieldCheck size={13} /> Plataforma Operativa y Financiera
+            </span>
+            <h2 className="text-4xl font-black text-white tracking-tight leading-[1.15]">
+              Control total de tu operación en un solo lugar.
+            </h2>
+            <p className="mt-4 text-slate-400 text-sm leading-relaxed">
+              Administrá producción, logística, facturación multicanal y cuentas corrientes con trazabilidad en tiempo real.
+            </p>
           </div>
 
-          {isRegistering && (
-            <>
-              <div>
-                <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 ml-4">Nombre de Usuario / Sucursal *</label>
-                <input 
-                  type="text" 
-                  required
-                  value={username}
-                  onChange={e => setUsername(e.target.value)}
-                  className="w-full px-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none font-bold transition-all"
-                  placeholder="Nombre para facturación"
-                />
+          <div className="space-y-4">
+            <div className="flex items-start gap-4 p-4 rounded-2xl bg-white/[0.03] border border-white/5">
+              <div className="w-10 h-10 rounded-xl bg-blue-500/15 text-blue-400 flex items-center justify-center shrink-0">
+                <Box size={18} />
               </div>
               <div>
-                <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 ml-4">Teléfono *</label>
-                <input 
-                  type="text" 
-                  required
-                  value={phone}
-                  onChange={e => setPhone(e.target.value)}
-                  className="w-full px-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none font-bold transition-all"
-                  placeholder="Ej: 11 1234 5678"
-                />
+                <h3 className="text-xs font-bold text-white uppercase tracking-wider">Producción y Despacho</h3>
+                <p className="text-xs text-slate-400 mt-0.5">Comandas, portería, remitos digitales y firma en entrega.</p>
               </div>
-              <div>
-                <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 ml-4">Dirección</label>
-                <input 
-                  type="text" 
-                  value={address}
-                  onChange={e => setAddress(e.target.value)}
-                  className="w-full px-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none font-bold transition-all"
-                  placeholder="Ej: Calle 123"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 ml-4">CUIT</label>
-                <input 
-                  type="text" 
-                  value={cuit}
-                  onChange={e => setCuit(e.target.value)}
-                  className="w-full px-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none font-bold transition-all"
-                  placeholder="Ej: 20-12345678-9"
-                />
-              </div>
-            </>
-          )}
-
-          <div>
-            <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 ml-4">Contraseña</label>
-            <input 
-              type="password" 
-              required
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-              className="w-full px-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none font-bold transition-all"
-              placeholder="••••••••"
-            />
-          </div>
-
-          {isRegistering && (
-            <div>
-              <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2 ml-4">Puesto de Trabajo Solicitado</label>
-              <select 
-                value={role}
-                onChange={e => setRole(e.target.value as UserRole)}
-                className="w-full px-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none font-bold transition-all appearance-none"
-              >
-                <option value={UserRole.DISTRIBUTOR}>Distribuidor / Sucursal</option>
-                <option value={UserRole.GATE}>Portería</option>
-                <option value={UserRole.ORDER_CENTER}>Centro de Pedidos</option>
-                <option value={UserRole.FACTORY}>Producción</option>
-                <option value={UserRole.DISPATCH}>Despacho</option>
-                <option value={UserRole.COLLECTION}>Cobranza</option>
-                <option value={UserRole.MANAGER}>Gerente / Dirección</option>
-                <option value={UserRole.ADMIN}>Administrador</option>
-              </select>
             </div>
-          )}
+            <div className="flex items-start gap-4 p-4 rounded-2xl bg-white/[0.03] border border-white/5">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0">
+                <BadgeDollarSign size={18} />
+              </div>
+              <div>
+                <h3 className="text-xs font-bold text-white uppercase tracking-wider">Cuentas Corrientes y Cobranzas</h3>
+                <p className="text-xs text-slate-400 mt-0.5">Pagos parciales, saldo a favor, notas de crédito y extractos PDF.</p>
+              </div>
+            </div>
+            <div className="flex items-start gap-4 p-4 rounded-2xl bg-white/[0.03] border border-white/5">
+              <div className="w-10 h-10 rounded-xl bg-indigo-500/15 text-indigo-400 flex items-center justify-center shrink-0">
+                <FileText size={18} />
+              </div>
+              <div>
+                <h3 className="text-xs font-bold text-white uppercase tracking-wider">Facturación y Listas de Precios</h3>
+                <p className="text-xs text-slate-400 mt-0.5">Distribuidores, comercios, supermercados y clientes directos.</p>
+              </div>
+            </div>
+          </div>
+        </div>
 
-          <button 
-            type="submit"
-            className="w-full py-5 bg-blue-600 text-white font-black uppercase tracking-widest rounded-2xl shadow-xl shadow-blue-900/20 hover:bg-blue-700 transition-all active:scale-95 mt-4"
-          >
-            {isRegistering ? 'Solicitar Acceso' : 'Entrar al Sistema'}
-          </button>
-        </form>
+        <div className="relative z-10 flex items-center justify-between text-[11px] font-medium text-slate-500 border-t border-white/5 pt-6">
+          <span>VL ERP • Sistema de Gestión Integral</span>
+          <span>Cloud Sync</span>
+        </div>
+      </div>
 
-        <div className="mt-8 text-center space-y-4">
-          <button 
-            onClick={() => {
-              setIsRegistering(!isRegistering);
-              setError('');
-              setSuccess('');
-            }}
-            className="text-slate-400 font-bold uppercase text-[10px] tracking-widest hover:text-blue-600 transition-colors block w-full"
-          >
-            {isRegistering ? '¿Ya tiene cuenta? Inicie sesión' : '¿No tiene cuenta? Regístrese aquí'}
-          </button>
-          
-          {!isSupabaseConfigured() && (
-            <Link 
-              to="/audit" 
-              onClick={() => {
-                // Bypass login for setup if not configured
-                onLogin({ name: 'Configurador', role: UserRole.ADMIN, email: 'setup@system.com' });
-              }}
-              className="text-amber-500 font-black uppercase text-[10px] tracking-widest hover:text-amber-600 transition-colors flex items-center justify-center gap-2"
-            >
-              <Database size={14} /> Configurar Base de Datos
-            </Link>
-          )}
+      {/* Panel Derecho de Acceso */}
+      <div className="flex-1 flex items-center justify-center p-6 sm:p-10 bg-slate-50">
+        <div className="w-full max-w-md">
+          <div className="lg:hidden flex items-center justify-center gap-3 mb-8">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center text-white font-black text-sm shadow-lg">
+              VL
+            </div>
+            <span className="text-2xl font-black text-slate-900 tracking-tight">VL <span className="text-blue-600">ERP</span></span>
+          </div>
+
+          <div className="bg-white rounded-3xl shadow-xl shadow-slate-200/70 border border-slate-200/80 p-8 sm:p-10">
+            <div className="mb-7">
+              <h1 className="text-2xl font-black text-slate-900 tracking-tight">
+                {isRegistering ? 'Solicitar Acceso' : 'Bienvenido de nuevo'}
+              </h1>
+              <p className="text-slate-500 text-sm mt-1">
+                {isRegistering ? 'Completá tus datos para crear una cuenta' : 'Ingresá tus credenciales para acceder al sistema'}
+              </p>
+            </div>
+
+            {error && (
+              <div className="mb-5 p-3.5 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-semibold flex items-center gap-2.5">
+                <AlertCircle size={16} className="shrink-0" /> <span>{error}</span>
+              </div>
+            )}
+
+            {success && (
+              <div className="mb-5 p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl text-xs font-semibold flex items-center gap-2.5">
+                <CheckCircle2 size={16} className="shrink-0" /> <span>{success}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">Correo Electrónico</label>
+                <div className="relative">
+                  <Mail size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input 
+                    type="email" 
+                    required
+                    value={email}
+                    onChange={e => setEmail(e.target.value)}
+                    className="w-full pl-11 pr-4 py-3 bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none text-sm font-semibold text-slate-800 transition-all"
+                    placeholder="usuario@empresa.com"
+                  />
+                </div>
+              </div>
+
+              {isRegistering && (
+                <>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">Nombre / Razón Social *</label>
+                    <input 
+                      type="text" 
+                      required
+                      value={username}
+                      onChange={e => setUsername(e.target.value)}
+                      className="w-full px-4 py-3 bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none text-sm font-semibold text-slate-800 transition-all"
+                      placeholder="Nombre para facturación"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">Teléfono *</label>
+                      <input 
+                        type="text" 
+                        required
+                        value={phone}
+                        onChange={e => setPhone(e.target.value)}
+                        className="w-full px-4 py-3 bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none text-sm font-semibold text-slate-800 transition-all"
+                        placeholder="11 1234 5678"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">CUIT</label>
+                      <input 
+                        type="text" 
+                        value={cuit}
+                        onChange={e => setCuit(e.target.value)}
+                        className="w-full px-4 py-3 bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none text-sm font-semibold text-slate-800 transition-all"
+                        placeholder="20-12345678-9"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">Dirección</label>
+                    <input 
+                      type="text" 
+                      value={address}
+                      onChange={e => setAddress(e.target.value)}
+                      className="w-full px-4 py-3 bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none text-sm font-semibold text-slate-800 transition-all"
+                      placeholder="Ej: Av. San Martín 123"
+                    />
+                  </div>
+                </>
+              )}
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">Contraseña</label>
+                <div className="relative">
+                  <Lock size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input 
+                    type={showPassword ? 'text' : 'password'} 
+                    required
+                    value={password}
+                    onChange={e => setPassword(e.target.value)}
+                    className="w-full pl-11 pr-11 py-3 bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none text-sm font-semibold text-slate-800 transition-all"
+                    placeholder="••••••••"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors"
+                    tabIndex={-1}
+                  >
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              {isRegistering && (
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">Área / Rol Solicitado</label>
+                  <select 
+                    value={role}
+                    onChange={e => setRole(e.target.value as UserRole)}
+                    className="w-full px-4 py-3 bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:ring-4 focus:ring-blue-500/10 focus:border-blue-500 outline-none text-sm font-semibold text-slate-800 transition-all"
+                  >
+                    <option value={UserRole.DISTRIBUTOR}>Distribuidor / Sucursal</option>
+                    <option value={UserRole.GATE}>Portería</option>
+                    <option value={UserRole.ORDER_CENTER}>Centro de Pedidos</option>
+                    <option value={UserRole.FACTORY}>Producción</option>
+                    <option value={UserRole.DISPATCH}>Despacho</option>
+                    <option value={UserRole.COLLECTION}>Cobranza</option>
+                    <option value={UserRole.MANAGER}>Gerente / Dirección</option>
+                    <option value={UserRole.ADMIN}>Administrador</option>
+                  </select>
+                </div>
+              )}
+
+              <button 
+                type="submit"
+                className="w-full py-3.5 bg-slate-900 hover:bg-blue-600 text-white font-bold text-xs uppercase tracking-widest rounded-xl shadow-lg shadow-slate-900/10 hover:shadow-blue-600/20 transition-all active:scale-[0.99] mt-2"
+              >
+                {isRegistering ? 'Enviar Solicitud' : 'Ingresar al Sistema'}
+              </button>
+            </form>
+
+            <div className="mt-6 pt-5 border-t border-slate-100 text-center space-y-3">
+              <button 
+                onClick={() => {
+                  setIsRegistering(!isRegistering);
+                  setError('');
+                  setSuccess('');
+                }}
+                className="text-slate-500 font-semibold text-xs hover:text-blue-600 transition-colors block w-full"
+              >
+                {isRegistering ? '¿Ya tenés cuenta? Iniciá sesión' : '¿No tenés cuenta? Solicitá acceso'}
+              </button>
+              
+              {!isSupabaseConfigured() && (
+                <Link 
+                  to="/audit" 
+                  onClick={() => {
+                    onLogin({ name: 'Configurador', role: UserRole.ADMIN, email: 'setup@system.com' });
+                  }}
+                  className="text-amber-600 font-bold uppercase text-[10px] tracking-widest hover:text-amber-700 transition-colors flex items-center justify-center gap-2"
+                >
+                  <Database size={14} /> Configurar Base de Datos
+                </Link>
+              )}
+            </div>
+          </div>
         </div>
       </div>
     </div>

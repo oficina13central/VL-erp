@@ -150,7 +150,7 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
     
     doc.setFontSize(20);
     doc.setTextColor(15, 23, 42);
-    doc.text('CHAZARRETA ERP', 14, 22);
+    doc.text('VL ERP', 14, 22);
     
     doc.setFontSize(12);
     doc.setTextColor(100, 116, 139);
@@ -189,7 +189,7 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
 
     doc.setFontSize(20);
     doc.setTextColor(15, 23, 42);
-    doc.text('FÁBRICA CHAZARRETA', 14, 20);
+    doc.text('VL ERP', 14, 20);
 
     doc.setFontSize(11);
     doc.setTextColor(37, 99, 235);
@@ -248,7 +248,7 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
     }
     doc.setFontSize(8);
     doc.setTextColor(150, 150, 150);
-    doc.text('Documento comercial interno generado por ChazarretaERP (No válido como factura fiscal ARCA).', 14, finalY + 24);
+    doc.text('Documento comercial interno generado por VL ERP (No válido como factura fiscal ARCA).', 14, finalY + 24);
 
     doc.save(`${docTitle.replace(/\s+/g, '_')}_${docNum}.pdf`);
   };
@@ -259,7 +259,7 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
     // Header
     doc.setFontSize(22);
     doc.setTextColor(15, 23, 42);
-    doc.text('CHAZARRETA ERP', 14, 22);
+    doc.text('VL ERP', 14, 22);
     
     doc.setFontSize(14);
     doc.setTextColor(100, 116, 139);
@@ -353,7 +353,7 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
         #print-container .title { font-size: 16px; margin-bottom: 5px; }
         #print-container .item-row { margin-bottom: 3px; }
       </style>
-      <div class="center bold title">CHAZARRETA ERP</div>
+      <div class="center bold title">VL ERP</div>
       <div class="center">NOTA DE CRÉDITO</div>
       <div class="line"></div>
       <div class="flex"><span>FECHA NC:</span> <span>${cnDateStr}</span></div>

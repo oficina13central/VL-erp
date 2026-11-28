@@ -584,7 +584,7 @@ const ProductManagement: React.FC<Props> = ({ products, priceLists, onRefresh })
     
     doc.setFontSize(20);
     doc.setTextColor(15, 23, 42);
-    doc.text('CHAZARRETA ERP', 14, 22);
+    doc.text('VL ERP', 14, 22);
     
     doc.setFontSize(12);
     doc.setTextColor(100, 116, 139);
