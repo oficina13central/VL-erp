@@ -26,7 +26,7 @@ import {
   Loader2
 } from 'lucide-react';
 
-import { UserRole, Order, Customer, OrderStatus, GateEntry, AuditLog, Product, PriceList, OrderStatusLabels, CreditNote, CreditNoteItem, AppUser } from './types';
+import { UserRole, Order, Customer, OrderStatus, GateEntry, AuditLog, Product, PriceList, OrderStatusLabels, CreditNote, CreditNoteItem, AppUser, CustomerType, TaxCondition, DocumentType } from './types';
 import { supabase, isSupabaseConfigured } from './supabase';
 import { getOrders, getCreditNotes, getGateEntries } from './services/supabaseService';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -44,19 +44,57 @@ const ProductManagement = lazy(() => import('./components/ProductManagement'));
 const ReportsView = lazy(() => import('./components/ReportsView'));
 
 const App: React.FC = () => {
-  const [currentUser, setCurrentUser] = useState<{name: string, role: UserRole, email?: string} | null>(() => {
-    const saved = localStorage.getItem('erp_user');
-    return saved ? JSON.parse(saved) : null;
-  });
+  const [currentUser, setCurrentUser] = useState<{name: string, role: UserRole, email?: string} | null>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
+  const normalizeRole = (rawRole: string): UserRole => {
+    if (rawRole === 'ADMIN') return UserRole.ADMIN;
+    return rawRole as UserRole;
+  };
+
   useEffect(() => {
-    if (currentUser) {
-      localStorage.setItem('erp_user', JSON.stringify(currentUser));
-    } else {
-      localStorage.removeItem('erp_user');
+    if (!isSupabaseConfigured()) {
+      setLoading(false);
+      return;
     }
-  }, [currentUser]);
+
+    const restoreSession = async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.user?.email) {
+          const { data: profile } = await supabase
+            .from('users')
+            .select('name, role, email, is_approved')
+            .ilike('email', session.user.email)
+            .single();
+
+          if (profile && profile.is_approved) {
+            setCurrentUser({
+              name: profile.name,
+              role: normalizeRole(profile.role),
+              email: profile.email
+            });
+          } else {
+            await supabase.auth.signOut();
+          }
+        }
+      } catch (err) {
+        console.error('Error restoring session:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    restoreSession();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT') {
+        setCurrentUser(null);
+      }
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
   const [orders, setOrders] = useState<Order[]>([]);
   const [creditNotes, setCreditNotes] = useState<CreditNote[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -80,9 +118,8 @@ const App: React.FC = () => {
     setLoading(true);
     try {
       // 1. Verificar si la tabla existe (Test de conexión)
-      // Usamos limit(0) para que sea una consulta súper liviana solo para verificar existencia
-      const { data: custs, error: custError } = await supabase.from('customers').select('*').limit(100);
-      const { error: userTableError } = await supabase.from('users').select('*').limit(1);
+      const { data: custs, error: custError } = await supabase.from('customers').select('*');
+      const { error: userTableError } = await supabase.from('users').select('id').limit(1);
       
       if (custError || userTableError) {
         console.warn("DB Error:", custError || userTableError);
@@ -114,14 +151,16 @@ const App: React.FC = () => {
         setCustomers(custs.map(c => ({
           id: c.id,
           name: c.name,
-          groupId: '', 
+          groupId: c.group_id || '', 
           priceListId: c.price_list_id,
           balance: c.balance,
           isBlocked: c.is_blocked,
           creditLimit: c.credit_limit,
           address: c.address,
           phone: c.phone,
-          cuit: c.cuit
+          cuit: c.cuit,
+          customerType: (c.customer_type as CustomerType) || 'DISTRIBUIDOR',
+          taxCondition: (c.tax_condition as TaxCondition) || 'CONSUMIDOR_FINAL'
         })));
       }
 
@@ -140,6 +179,7 @@ const App: React.FC = () => {
             name: p.name,
             brand: p.brand as 'La Fornarina' | 'Villecco',
             category: p.category,
+            barcode: p.barcode || undefined,
             bonusEnabled: p.bonus_enabled,
             bonusThreshold: p.bonus_threshold,
             bonusPercentage: p.bonus_percentage,
@@ -163,6 +203,9 @@ const App: React.FC = () => {
           createdAt: o.created_at,
           signatureUrl: o.signature_url,
           deliveryDate: o.delivery_date,
+          documentType: (o.document_type as DocumentType) || 'COMANDA',
+          documentNumber: o.document_number || undefined,
+          notes: o.notes || undefined,
           items: (o.order_items || []).map((i: any) => ({
             id: String(i.id),
             productId: String(i.product_id),
@@ -212,6 +255,25 @@ const App: React.FC = () => {
         setGateEntries(formattedGEs);
       }
 
+      // 6. Logs de Auditoría
+      const { data: logsData } = await supabase
+        .from('audit_logs')
+        .select('*')
+        .order('timestamp', { ascending: false })
+        .limit(200);
+
+      if (logsData) {
+        setAuditLogs(logsData.map((l: any) => ({
+          id: String(l.id),
+          timestamp: l.timestamp,
+          userId: l.user_id || 'Sistema',
+          action: l.action || '',
+          targetId: l.target_id || '',
+          oldValue: l.old_value || '',
+          newValue: l.new_value || ''
+        })));
+      }
+
       setIsSynced(true);
     } catch (error) {
       console.error("Error connecting to Supabase:", error);
@@ -223,8 +285,10 @@ const App: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchData();
-  }, []);
+    if (currentUser) {
+      fetchData();
+    }
+  }, [currentUser]);
 
   const addOrder = async (order: Order) => {
     if (!isSupabaseConfigured()) {
@@ -232,50 +296,33 @@ const App: React.FC = () => {
     }
     setIsSynced(false);
     try {
-      const orderData: any = {
-        customer_id: order.customerId,
-        customer_name: order.customerName,
-        status: order.status,
-        total_amount: order.totalAmount,
-        paid_amount: 0,
-        created_at: order.createdAt
-      };
+      const { data: createdOrder, error: rpcError } = await supabase.rpc('create_order_atomic', {
+        p_customer_id: order.customerId,
+        p_customer_name: order.customerName,
+        p_status: order.status,
+        p_total_amount: order.totalAmount,
+        p_created_at: order.createdAt,
+        p_delivery_date: order.deliveryDate ?? null,
+        p_is_correction: order.isCorrection ?? false,
+        p_replaced_order_id: order.replacedOrderId ?? null,
+        p_items: order.items,
+        p_document_type: order.documentType ?? 'COMANDA',
+        p_document_number: order.documentNumber ?? null,
+        p_notes: order.notes ?? null
+      });
 
-      // Only add these if they are present to avoid errors with older schemas
-      if (order.deliveryDate !== undefined) orderData.delivery_date = order.deliveryDate;
-      if (order.isCorrection !== undefined) orderData.is_correction = order.isCorrection;
-      if (order.replacedOrderId !== undefined) orderData.replaced_order_id = order.replacedOrderId;
+      if (rpcError) throw rpcError;
 
-      const { data: newOrder, error: orderError } = await supabase
-        .from('orders')
-        .insert([orderData])
-        .select().single();
+      const newOrderId = typeof createdOrder === 'object' && createdOrder !== null ? createdOrder.id : createdOrder;
+      const newDocNumber = typeof createdOrder === 'object' && createdOrder !== null ? createdOrder.documentNumber : order.documentNumber;
 
-      if (orderError) throw orderError;
-
-      // If order is created as DISPATCHED (e.g. correction), increase customer balance
       if (order.status === OrderStatus.DISPATCHED) {
-        const customer = customers.find(c => c.id === order.customerId);
-        if (customer) {
-          const newBalance = (customer.balance || 0) + order.totalAmount;
-          const { error: balanceError } = await supabase.from('customers').update({ balance: newBalance }).eq('id', customer.id);
-          if (balanceError) throw balanceError;
-          setCustomers(prev => prev.map(c => c.id === customer.id ? { ...c, balance: newBalance } : c));
-        }
+        setCustomers(prev => prev.map(c =>
+          c.id === order.customerId ? { ...c, balance: (c.balance || 0) + order.totalAmount } : c
+        ));
       }
 
-      const itemsToInsert = order.items.map(item => ({
-        order_id: newOrder.id,
-        product_id: item.productId,
-        quantity: item.quantity,
-        bonus_quantity: item.bonusQuantity,
-        unit_price: item.unitPrice
-      }));
-
-      const { error: itemsError } = await supabase.from('order_items').insert(itemsToInsert);
-      if (itemsError) throw itemsError;
-
-      setOrders(prev => [{ ...order, id: String(newOrder.id) }, ...prev]);
+      setOrders(prev => [{ ...order, id: String(newOrderId), documentNumber: newDocNumber }, ...prev]);
       setIsSynced(true);
     } catch (err) {
       console.error("Error in addOrder:", err);
@@ -288,41 +335,23 @@ const App: React.FC = () => {
     if (!isSupabaseConfigured()) return;
     setIsSynced(false);
     try {
-      const { data: newCN, error: cnError } = await supabase
-        .from('credit_notes')
-        .insert([{
-          order_id: creditNote.orderId,
-          customer_id: creditNote.customerId,
-          customer_name: creditNote.customerName,
-          total_amount: creditNote.totalAmount,
-          reason: creditNote.reason,
-          created_at: creditNote.createdAt
-        }])
-        .select().single();
+      const { data: newCnId, error: rpcError } = await supabase.rpc('create_credit_note_atomic', {
+        p_order_id: creditNote.orderId,
+        p_customer_id: creditNote.customerId,
+        p_customer_name: creditNote.customerName,
+        p_total_amount: creditNote.totalAmount,
+        p_reason: creditNote.reason,
+        p_created_at: creditNote.createdAt,
+        p_items: creditNote.items
+      });
 
-      if (cnError) throw cnError;
+      if (rpcError) throw rpcError;
 
-      const itemsToInsert = creditNote.items.map(item => ({
-        credit_note_id: newCN.id,
-        product_id: item.productId,
-        quantity: item.quantity,
-        unit_price: item.unitPrice,
-        total: item.total
-      }));
+      setCustomers(prev => prev.map(c =>
+        c.id === creditNote.customerId ? { ...c, balance: (c.balance || 0) - creditNote.totalAmount } : c
+      ));
 
-      const { error: itemsError } = await supabase.from('credit_note_items').insert(itemsToInsert);
-      if (itemsError) throw itemsError;
-
-      // Update customer balance (Credit note decreases balance)
-      const customer = customers.find(c => c.id === creditNote.customerId);
-      if (customer) {
-        const newBalance = (customer.balance || 0) - creditNote.totalAmount;
-        const { error: balanceError } = await supabase.from('customers').update({ balance: newBalance }).eq('id', customer.id);
-        if (balanceError) throw balanceError;
-        setCustomers(prev => prev.map(c => c.id === customer.id ? { ...c, balance: newBalance } : c));
-      }
-
-      setCreditNotes(prev => [{ ...creditNote, id: newCN.id }, ...prev]);
+      setCreditNotes(prev => [{ ...creditNote, id: String(newCnId) }, ...prev]);
       setIsSynced(true);
     } catch (err) {
       console.error("Error in addCreditNote:", err);
@@ -336,47 +365,32 @@ const App: React.FC = () => {
     setIsSynced(false);
     try {
       const oldOrder = orders.find(o => String(o.id) === String(updatedOrder.id));
-      
-      // 1. Try update with all fields
-      const { error: firstError } = await supabase.from('orders').update({
-        status: updatedOrder.status,
-        signature_url: updatedOrder.signatureUrl,
-        total_amount: updatedOrder.totalAmount,
-        paid_amount: updatedOrder.paidAmount,
-        delivery_date: updatedOrder.deliveryDate
-      }).eq('id', updatedOrder.id);
 
-      // 2. If it fails, try without delivery_date
-      if (firstError) {
-        console.warn("First update attempt failed, trying without delivery_date:", firstError);
-        const { error: secondError } = await supabase.from('orders').update({
-          status: updatedOrder.status,
-          signature_url: updatedOrder.signatureUrl,
-          total_amount: updatedOrder.totalAmount,
-          paid_amount: updatedOrder.paidAmount
-        }).eq('id', updatedOrder.id);
-        
-        if (secondError) throw secondError;
-      }
+      const { error: rpcError } = await supabase.rpc('update_order_atomic', {
+        p_order_id: updatedOrder.id,
+        p_status: updatedOrder.status,
+        p_signature_url: updatedOrder.signatureUrl ?? null,
+        p_total_amount: updatedOrder.totalAmount,
+        p_paid_amount: updatedOrder.paidAmount,
+        p_delivery_date: updatedOrder.deliveryDate ?? null
+      });
 
-      // Balance Logic (only if update succeeded)
+      if (rpcError) throw rpcError;
+
       if (oldOrder) {
-        const customer = customers.find(c => c.id === updatedOrder.customerId);
-        if (customer) {
-          let balanceDelta = 0;
-          if ((oldOrder.status === OrderStatus.PENDING || oldOrder.status === OrderStatus.CANCELLED) && updatedOrder.status === OrderStatus.DISPATCHED) {
-            balanceDelta = updatedOrder.totalAmount;
-          } else if (oldOrder.status === OrderStatus.DISPATCHED && updatedOrder.status === OrderStatus.CANCELLED) {
-            balanceDelta = -oldOrder.totalAmount;
-          } else if (oldOrder.status === OrderStatus.DISPATCHED && updatedOrder.status === OrderStatus.DISPATCHED && oldOrder.totalAmount !== updatedOrder.totalAmount) {
-            balanceDelta = updatedOrder.totalAmount - oldOrder.totalAmount;
-          }
+        let balanceDelta = 0;
+        if ((oldOrder.status === OrderStatus.PENDING || oldOrder.status === OrderStatus.CANCELLED) && updatedOrder.status === OrderStatus.DISPATCHED) {
+          balanceDelta = updatedOrder.totalAmount;
+        } else if (oldOrder.status === OrderStatus.DISPATCHED && updatedOrder.status === OrderStatus.CANCELLED) {
+          balanceDelta = -oldOrder.totalAmount;
+        } else if (oldOrder.status === OrderStatus.DISPATCHED && updatedOrder.status === OrderStatus.DISPATCHED && oldOrder.totalAmount !== updatedOrder.totalAmount) {
+          balanceDelta = updatedOrder.totalAmount - oldOrder.totalAmount;
+        }
 
-          if (balanceDelta !== 0) {
-            const newBalance = (customer.balance || 0) + balanceDelta;
-            await supabase.from('customers').update({ balance: newBalance }).eq('id', customer.id);
-            setCustomers(prev => prev.map(c => c.id === customer.id ? { ...c, balance: newBalance } : c));
-          }
+        if (balanceDelta !== 0) {
+          setCustomers(prev => prev.map(c =>
+            c.id === updatedOrder.customerId ? { ...c, balance: (c.balance || 0) + balanceDelta } : c
+          ));
         }
       }
 
@@ -384,7 +398,7 @@ const App: React.FC = () => {
       setIsSynced(true);
     } catch (err) {
       console.error("Error in updateOrder:", err);
-      setIsSynced(true); // Reset sync state even on error to allow further actions
+      setIsSynced(true);
       throw err;
     }
   };
@@ -547,7 +561,10 @@ const App: React.FC = () => {
               )}
             </div>
             <button 
-              onClick={() => setCurrentUser(null)} 
+              onClick={async () => {
+                await supabase.auth.signOut();
+                setCurrentUser(null);
+              }} 
               className={`w-full flex items-center justify-center py-3 px-4 rounded-2xl bg-red-500/10 text-red-400 hover:bg-red-500 hover:text-white transition-all text-[10px] font-black uppercase tracking-widest ${isSidebarCollapsed ? 'px-2' : 'space-x-2'}`}
               title={isSidebarCollapsed ? "Salir" : ""}
             >
@@ -619,7 +636,7 @@ const App: React.FC = () => {
                       <Route path="/gate" element={<GateView gateEntries={gateEntries} addGateEntry={addGateEntry} customers={customers} products={products} />} />
                       <Route path="/center" element={<OrderCenterView orders={orders} updateOrder={updateOrder} addOrder={addOrder} products={products} customers={customers} gateEntries={gateEntries} updateGateEntry={updateGateEntry} priceLists={priceLists} onRefresh={fetchData} currentUser={currentUser} addCreditNote={addCreditNote} creditNotes={creditNotes} />} />
                       <Route path="/logistics" element={<LogisticsView orders={orders} updateOrder={updateOrder} products={products} gateEntries={gateEntries} updateGateEntry={updateGateEntry} customers={customers} currentUser={currentUser} />} />
-                      <Route path="/collection" element={<CollectionView orders={orders} updateOrder={updateOrder} customers={customers} setCustomers={setCustomers} currentUser={currentUser} creditNotes={creditNotes} products={products} />} />
+                      <Route path="/collection" element={<CollectionView orders={orders} updateOrder={updateOrder} customers={customers} setCustomers={setCustomers} currentUser={currentUser} creditNotes={creditNotes} products={products} onRefresh={fetchData} />} />
                       {(currentUser.role === UserRole.ADMIN || currentUser.role === UserRole.MANAGER) && (
                         <>
                           {currentUser.role === UserRole.ADMIN && <Route path="/audit" element={<AdminDashboard logs={auditLogs} onRefresh={fetchData} dbReady={dbReady} orders={orders} />} />}
@@ -785,88 +802,46 @@ const Login: React.FC<{
     setError('');
     setSuccess('');
 
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail || !password) {
+      setError('Debe ingresar correo y contraseña.');
+      return;
+    }
+
     try {
-      // Fetch users from Supabase
-      const { data: users, error: fetchError } = await supabase
-        .from('users')
-        .select('*');
-
-      if (fetchError) {
-        console.error("Error fetching users:", fetchError);
-        // Fallback to localStorage if table doesn't exist yet (for initial setup)
-        const storedUsersStr = localStorage.getItem('erp_users');
-        let localUsers: AppUser[] = storedUsersStr ? JSON.parse(storedUsersStr) : [];
-        
-        if (isRegistering) {
-          if (localUsers.find(u => u.email === email)) {
-            setError('El correo ya está registrado.');
-            return;
-          }
-          
-          const newUser: AppUser = {
-            id: Math.random().toString(36).substr(2, 9),
-            email,
-            name: username || 'Usuario',
-            role,
-            isApproved: localUsers.length === 0, // First user is admin and approved
-            createdAt: new Date().toISOString()
-          };
-          
-          if (localUsers.length === 0) newUser.role = UserRole.ADMIN;
-
-          localUsers.push(newUser);
-          localStorage.setItem('erp_users', JSON.stringify(localUsers));
-          
-          if (newUser.isApproved) {
-            onLogin({ name: newUser.name, role: newUser.role, email: newUser.email });
-          } else {
-            setSuccess('Cuenta creada localmente. Espere aprobación.');
-            setIsRegistering(false);
-          }
-        } else {
-          const user = localUsers.find(u => u.email === email);
-          if (!user) { setError('Usuario no encontrado.'); return; }
-          if (!user.isApproved) { setError('Cuenta no aprobada.'); return; }
-          onLogin({ name: user.name, role: user.role, email: user.email });
-        }
-        return;
-      }
-
       if (isRegistering) {
-        const normalizedEmail = email.trim().toLowerCase();
-        if (users?.find(u => u.email.toLowerCase() === normalizedEmail)) {
-          setError('El correo ya está registrado.');
+        if (password.length < 6) {
+          setError('La contraseña debe tener al menos 6 caracteres.');
           return;
         }
-        
-        const newUser = {
+
+        const { data: authData, error: signUpError } = await supabase.auth.signUp({
           email: normalizedEmail,
-          name: username || 'Usuario',
-          phone: phone,
-          address: address,
-          cuit: cuit,
-          role,
-          is_approved: users?.length === 0,
-          created_at: new Date().toISOString()
-        };
-        
-        if (users?.length === 0) newUser.role = UserRole.ADMIN;
+          password
+        });
 
-        const { data: insertedUser, error: insertError } = await supabase
-          .from('users')
-          .insert([newUser])
-          .select()
-          .single();
+        if (signUpError) {
+          setError(signUpError.message || 'No se pudo registrar el usuario.');
+          return;
+        }
 
-        if (insertError) throw insertError;
-        
-        // If approved and distributor, ensure customer exists
-        if (insertedUser.is_approved && insertedUser.role === UserRole.DISTRIBUTOR) {
+        const { data: insertedUser, error: profileError } = await supabase.rpc('register_user_profile', {
+          p_email: normalizedEmail,
+          p_name: username || 'Usuario',
+          p_role: role,
+          p_phone: phone || null,
+          p_address: address || null,
+          p_cuit: cuit || null
+        });
+
+        if (profileError) throw profileError;
+
+        if (insertedUser?.is_approved && insertedUser?.role === UserRole.DISTRIBUTOR) {
           const { data: existingCust } = await supabase
             .from('customers')
             .select('id')
             .eq('name', insertedUser.name)
-            .single();
+            .maybeSingle();
 
           if (!existingCust) {
             const newCustomer = {
@@ -893,31 +868,46 @@ const Login: React.FC<{
             setCustomers(prev => [...prev, newCustomer]);
           }
         }
-        
-        if (insertedUser.is_approved) {
+
+        if (insertedUser?.is_approved && authData?.session) {
           onLogin({ name: insertedUser.name, role: insertedUser.role, email: insertedUser.email });
         } else {
+          await supabase.auth.signOut();
           setSuccess('Cuenta creada. Espere a que un administrador apruebe su acceso.');
           setIsRegistering(false);
           setPassword('');
         }
       } else {
-        // Login
-        const normalizedEmail = email.trim().toLowerCase();
-        const user = users?.find(u => u.email.toLowerCase() === normalizedEmail);
-        if (!user) {
-          setError('Usuario no encontrado. Verifique su correo.');
+        const { error: signInError } = await supabase.auth.signInWithPassword({
+          email: normalizedEmail,
+          password
+        });
+
+        if (signInError) {
+          setError('Correo o contraseña incorrectos.');
+          return;
+        }
+
+        const { data: user, error: profileError } = await supabase
+          .from('users')
+          .select('*')
+          .ilike('email', normalizedEmail)
+          .single();
+
+        if (profileError || !user) {
+          await supabase.auth.signOut();
+          setError('Perfil de usuario no encontrado en el sistema.');
           return;
         }
         if (!user.is_approved) {
+          await supabase.auth.signOut();
           setError('Su cuenta aún no ha sido aprobada por un administrador.');
           return;
         }
 
-        // Normalizar rol si viene de SQL manual como 'ADMIN'
         let userRole = user.role;
         if (userRole === 'ADMIN') userRole = UserRole.ADMIN;
-        
+
         onLogin({ name: user.name, role: userRole, email: user.email });
       }
     } catch (err) {

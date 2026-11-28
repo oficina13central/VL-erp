@@ -3,7 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { ShieldCheck, Database, History, Terminal, Cloud, CheckCircle2, Copy, Play, AlertTriangle, Search, Activity, Server, Key, Link as LinkIcon, RefreshCw, Trash2, ExternalLink, Info, ShieldAlert, FileText, Printer } from 'lucide-react';
 import { MOCK_PRICE_LISTS, MOCK_PRODUCTS, MOCK_CUSTOMERS } from '../constants';
 import { supabase, saveSupabaseConfig, clearSupabaseConfig, isSupabaseConfigured } from '../supabase';
-import { printHTML } from '../utils/print';
+import { printHTML, escapeHtml } from '../utils/print';
 import { AuditLog, Order, PaymentReceipt } from '../types';
 
 interface Props {
@@ -79,10 +79,10 @@ const AdminDashboard: React.FC<Props> = ({ logs, onRefresh, dbReady, orders }) =
           id: r.id,
           customerId: r.customer_id,
           customerName: r.customer_name,
-          amount: r.amount,
-          cashAmount: r.cash_amount,
-          transfer_amount: r.transfer_amount, // Wait, PaymentReceipt has transferAmount
-          transferAmount: r.transfer_amount,
+          amount: Number(r.amount || 0),
+          cashAmount: Number(r.cash_amount || 0),
+          transferAmount: Number(r.transfer_amount || 0),
+          ivaBoletasAmount: Number(r.iva_boletas_amount || 0),
           paymentMode: r.payment_mode as 'FIFO' | 'MANUAL',
           orderIds: r.order_ids || [],
           collectedBy: r.collected_by || 'N/A',
@@ -125,10 +125,10 @@ const AdminDashboard: React.FC<Props> = ({ logs, onRefresh, dbReady, orders }) =
       <div class="line"></div>
       <div class="flex"><span>FECHA:</span> <span>${rDateStr}</span></div>
       <div class="flex"><span>RECIBO:</span> <span>#${receipt.id.toString().substr(0,8).toUpperCase()}</span></div>
-      <div class="flex"><span>COBRADO POR:</span> <span>${receipt.collectedBy}</span></div>
+      <div class="flex"><span>COBRADO POR:</span> <span>${escapeHtml(receipt.collectedBy)}</span></div>
       <div class="line"></div>
       <div class="bold">CLIENTE:</div>
-      <div>${receipt.customerName}</div>
+      <div>${escapeHtml(receipt.customerName)}</div>
       <div class="line"></div>
       <div class="bold">DETALLE DE PAGO:</div>
       <div class="flex"><span>EFECTIVO:</span> <span>$${receipt.cashAmount.toLocaleString()}</span></div>

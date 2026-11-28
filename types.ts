@@ -10,6 +10,36 @@ export enum UserRole {
   ADMIN = 'ADMINISTRADOR'
 }
 
+export type CustomerType = 'DISTRIBUIDOR' | 'SUPERMERCADO' | 'COMERCIO' | 'SUCURSAL' | 'DIRECTO';
+
+export const CustomerTypeLabels: Record<CustomerType, string> = {
+  DISTRIBUIDOR: 'Distribuidor',
+  SUPERMERCADO: 'Supermercado',
+  COMERCIO: 'Comercio / Minorista',
+  SUCURSAL: 'Sucursal',
+  DIRECTO: 'Cliente Directo'
+};
+
+export type TaxCondition = 'RESPONSABLE_INSCRIPTO' | 'MONOTRIBUTISTA' | 'EXENTO' | 'CONSUMIDOR_FINAL';
+
+export const TaxConditionLabels: Record<TaxCondition, string> = {
+  RESPONSABLE_INSCRIPTO: 'Resp. Inscripto',
+  MONOTRIBUTISTA: 'Monotributista',
+  EXENTO: 'Exento',
+  CONSUMIDOR_FINAL: 'Consumidor Final'
+};
+
+export type DocumentType = 'COMANDA' | 'REMITO' | 'FACTURA_A' | 'FACTURA_B' | 'FACTURA_C' | 'COMPROBANTE_X';
+
+export const DocumentTypeLabels: Record<DocumentType, string> = {
+  COMANDA: 'Comanda de Producción',
+  REMITO: 'Remito de Entrega',
+  FACTURA_A: 'Factura A',
+  FACTURA_B: 'Factura B',
+  FACTURA_C: 'Factura C',
+  COMPROBANTE_X: 'Comprobante X'
+};
+
 export interface AppUser {
   id: string;
   email: string;
@@ -103,6 +133,9 @@ export interface Order {
   replacedOrderId?: string;
   isCorrection?: boolean;
   deliveryDate?: string;
+  documentType?: DocumentType;
+  documentNumber?: string;
+  notes?: string;
 }
 
 export interface Customer {
@@ -116,6 +149,8 @@ export interface Customer {
   address?: string;
   phone?: string;
   cuit?: string;
+  customerType?: CustomerType;
+  taxCondition?: TaxCondition;
 }
 
 export interface GateEntryItem {

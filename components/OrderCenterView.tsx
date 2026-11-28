@@ -33,9 +33,9 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { format } from 'date-fns';
 import { motion, AnimatePresence } from 'motion/react';
-import { Order, OrderStatus, Product, Customer, OrderItem, GateEntry, PriceList, PriceHistory, OrderStatusLabels, OrderStatusColors, UserRole, CreditNote, CreditNoteItem } from '../types';
+import { Order, OrderStatus, Product, Customer, OrderItem, GateEntry, PriceList, PriceHistory, OrderStatusLabels, OrderStatusColors, UserRole, CreditNote, CreditNoteItem, CustomerType, CustomerTypeLabels, TaxCondition, TaxConditionLabels, DocumentType, DocumentTypeLabels } from '../types';
 import { supabase } from '../supabase';
-import { printHTML } from '../utils/print';
+import { printHTML, escapeHtml } from '../utils/print';
 import ProductManagement from './ProductManagement';
 
 interface Props {
@@ -64,6 +64,12 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
   const [newCustomerPhone, setNewCustomerPhone] = useState('');
   const [newCustomerCuit, setNewCustomerCuit] = useState('');
   const [newCustomerPriceList, setNewCustomerPriceList] = useState('');
+  const [newCustomerType, setNewCustomerType] = useState<CustomerType>('DISTRIBUIDOR');
+  const [newCustomerTaxCondition, setNewCustomerTaxCondition] = useState<TaxCondition>('CONSUMIDOR_FINAL');
+  const [customerTypeFilter, setCustomerTypeFilter] = useState<string>('ALL');
+  const [orderDocumentType, setOrderDocumentType] = useState<DocumentType>('COMANDA');
+  const [orderNotes, setOrderNotes] = useState('');
+  const [directBilling, setDirectBilling] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [confirmDeleteCustomer, setConfirmDeleteCustomer] = useState<Customer | null>(null);
 
@@ -174,6 +180,79 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
     doc.save(`Lista_Precios_${list.name.replace(/\s+/g, '_')}_${format(new Date(), 'yyyyMMdd')}.pdf`);
   };
 
+  const generateDocumentPDF = (order: Order) => {
+    const doc = new jsPDF();
+    const customer = customers.find(c => c.id === order.customerId);
+    const docType = order.documentType || 'COMANDA';
+    const docTitle = DocumentTypeLabels[docType] || 'Comprobante';
+    const docNum = order.documentNumber || `#ORD-${order.id.toString().substr(0, 6).toUpperCase()}`;
+
+    doc.setFontSize(20);
+    doc.setTextColor(15, 23, 42);
+    doc.text('FÁBRICA CHAZARRETA', 14, 20);
+
+    doc.setFontSize(11);
+    doc.setTextColor(37, 99, 235);
+    doc.text(`${docTitle.toUpperCase()} — ${docNum}`, 14, 28);
+
+    doc.setFontSize(9);
+    doc.setTextColor(100, 116, 139);
+    const oDate = new Date(order.createdAt);
+    doc.text(`Fecha de Emisión: ${isNaN(oDate.getTime()) ? 'N/A' : format(oDate, 'dd/MM/yyyy HH:mm')}`, 14, 34);
+
+    doc.setFontSize(10);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`Cliente: ${order.customerName.toUpperCase()}`, 14, 45);
+    if (customer?.customerType) {
+      doc.text(`Tipo: ${CustomerTypeLabels[customer.customerType]} | IVA: ${TaxConditionLabels[customer.taxCondition || 'CONSUMIDOR_FINAL']}`, 14, 51);
+    }
+    if (customer?.cuit || customer?.address || customer?.phone) {
+      doc.text(`CUIT: ${customer?.cuit || '-'} | Tel: ${customer?.phone || '-'} | Dir: ${customer?.address || '-'}`, 14, 57);
+    }
+
+    const tableData = order.items.map(item => {
+      const product = products.find(p => p.id === item.productId);
+      const subtotal = item.quantity * item.unitPrice;
+      return [
+        product?.name || 'Producto',
+        item.quantity.toString(),
+        item.bonusQuantity > 0 ? `+${item.bonusQuantity}` : '-',
+        `$${item.unitPrice.toLocaleString()}`,
+        `$${subtotal.toLocaleString()}`
+      ];
+    });
+
+    autoTable(doc, {
+      startY: 65,
+      head: [['Producto / Concepto', 'Cant.', 'Bonif.', 'Precio Unit.', 'Subtotal']],
+      body: tableData,
+      theme: 'grid',
+      headStyles: { fillColor: [15, 23, 42], textColor: [255, 255, 255] },
+      columnStyles: {
+        1: { halign: 'center' },
+        2: { halign: 'center' },
+        3: { halign: 'right' },
+        4: { halign: 'right' }
+      },
+      foot: [[
+        { content: 'TOTAL COMPROBANTE', colSpan: 4, styles: { halign: 'right', fontStyle: 'bold' } },
+        { content: `$${order.totalAmount.toLocaleString()}`, styles: { halign: 'right', fontStyle: 'bold' } }
+      ]]
+    });
+
+    const finalY = (doc as any).lastAutoTable.finalY || 140;
+    if (order.notes) {
+      doc.setFontSize(9);
+      doc.setTextColor(71, 85, 105);
+      doc.text(`Observaciones: ${order.notes}`, 14, finalY + 12);
+    }
+    doc.setFontSize(8);
+    doc.setTextColor(150, 150, 150);
+    doc.text('Documento comercial interno generado por ChazarretaERP (No válido como factura fiscal ARCA).', 14, finalY + 24);
+
+    doc.save(`${docTitle.replace(/\s+/g, '_')}_${docNum}.pdf`);
+  };
+
   const generateCreditNotePDF = (cn: CreditNote) => {
     const doc = new jsPDF();
     
@@ -281,7 +360,7 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
       <div class="flex"><span>NÚMERO:</span> <span>#NC-${cn.id.toString().substr(0,8).toUpperCase()}</span></div>
       <div class="line"></div>
       <div class="bold">CLIENTE:</div>
-      <div>${cn.customerName}</div>
+      <div>${escapeHtml(cn.customerName)}</div>
       <div class="flex"><span>COMANDA REF:</span> <span>#ORD-${cn.orderId.toString().substr(0,6).toUpperCase()}</span></div>
       <div class="flex"><span>FECHA REF:</span> <span>${orderDateStr}</span></div>
       <div class="line"></div>
@@ -291,7 +370,7 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
         const product = products.find(p => p.id === item.productId);
         return `
           <div class="item-row">
-            <div>${product?.name || 'Producto'}</div>
+            <div>${escapeHtml(product?.name || 'Producto')}</div>
             <div class="flex">
               <span>${item.quantity} x $${item.unitPrice.toLocaleString()}</span>
               <span class="bold">-$${item.total.toLocaleString()}</span>
@@ -305,7 +384,7 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
         <span>-$${cn.totalAmount.toLocaleString()}</span>
       </div>
       <div class="line"></div>
-      ${cn.reason ? `<div style="font-style: italic; font-size: 10px;">MOTIVO: ${cn.reason}</div><div class="line"></div>` : ''}
+      ${cn.reason ? `<div style="font-style: italic; font-size: 10px;">MOTIVO: ${escapeHtml(cn.reason)}</div><div class="line"></div>` : ''}
       <div class="center" style="font-size: 10px; margin-top: 10px;">
         Este documento es un comprobante interno de crédito.
         El monto ha sido descontado de su saldo.
@@ -438,7 +517,9 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
         phone,
         address: newCustomerAddress.trim(),
         cuit: newCustomerCuit.trim(),
-        price_list_id: newCustomerPriceList || null
+        price_list_id: newCustomerPriceList || null,
+        customer_type: newCustomerType,
+        tax_condition: newCustomerTaxCondition
       };
 
       if (editingCustomer) {
@@ -465,6 +546,8 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
       setNewCustomerPhone('');
       setNewCustomerCuit('');
       setNewCustomerPriceList('');
+      setNewCustomerType('DISTRIBUIDOR');
+      setNewCustomerTaxCondition('CONSUMIDOR_FINAL');
     } catch (error: any) {
       console.error("Error saving customer:", error);
       alert(`Error al guardar el cliente: ${error.message || 'Error desconocido'}`);
@@ -564,7 +647,9 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
             createdAt: new Date().toISOString(),
             isCorrection: true,
             replacedOrderId: oldOrder.id,
-            deliveryDate: deliveryDate ? new Date(deliveryDate).toISOString() : undefined
+            deliveryDate: deliveryDate ? new Date(deliveryDate).toISOString() : undefined,
+            documentType: orderDocumentType,
+            notes: orderNotes.trim() || undefined
           });
         }
       } else if (editingOrder) {
@@ -579,16 +664,21 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
           id: Math.random().toString(36).substr(2, 9),
           customerId: customer.id,
           customerName: customer.name,
-          status: OrderStatus.PENDING,
+          status: directBilling ? OrderStatus.DISPATCHED : OrderStatus.PENDING,
           items,
           totalAmount: total,
           paidAmount: 0,
           createdAt: new Date().toISOString(),
-          deliveryDate: deliveryDate ? new Date(deliveryDate).toISOString() : undefined
+          deliveryDate: deliveryDate ? new Date(deliveryDate).toISOString() : undefined,
+          documentType: orderDocumentType,
+          notes: orderNotes.trim() || undefined
         });
       }
       setShowOrderForm(false);
       setIsCorrectionMode(null);
+      setOrderDocumentType('COMANDA');
+      setOrderNotes('');
+      setDirectBilling(false);
     } catch (error) {
       console.error("Error in handleSaveOrder:", error);
       alert("Error crítico al guardar: " + (error instanceof Error ? error.message : String(error)));
@@ -793,7 +883,14 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
                     className="hover:bg-slate-50/50 transition-colors"
                   >
                     <td className="px-8 py-5">
-                      <p className="font-mono text-xs font-bold text-slate-400">#ORD-{order.id.toString().substr(0, 6).toUpperCase()}</p>
+                      <div className="flex items-center gap-2 mb-1">
+                        <span className="px-2 py-0.5 rounded-md text-[9px] font-black uppercase bg-slate-100 text-slate-700">
+                          {DocumentTypeLabels[order.documentType || 'COMANDA']}
+                        </span>
+                      </div>
+                      <p className="font-mono text-xs font-bold text-slate-500">
+                        {order.documentNumber || `#ORD-${order.id.toString().substr(0, 6).toUpperCase()}`}
+                      </p>
                       <div className="text-[10px] font-bold text-slate-300 mt-1">
                         <p>Emisión: {(() => {
                           const d = new Date(order.createdAt);
@@ -830,6 +927,17 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
                     </td>
                     <td className="px-8 py-5 text-right">
                       <div className="flex gap-2 justify-end relative z-50">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            generateDocumentPDF(order);
+                          }}
+                          className="p-3 bg-white border border-slate-200 text-slate-500 rounded-xl hover:text-emerald-600 shadow-sm transition-all cursor-pointer"
+                          title="Descargar Comprobante PDF A4"
+                        >
+                          <Download size={16} className="pointer-events-none" />
+                        </button>
                         {/* BOTÓN EDITAR (Solo para pendientes o validados) */}
                         {(order.status === OrderStatus.PENDING || order.status === OrderStatus.VALIDATED) && (
                           <button 
@@ -887,13 +995,30 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
       {activeTab === 'CUSTOMERS' && (
         <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4">
           <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-xl overflow-hidden">
-            <div className="px-8 py-6 border-b border-slate-100 bg-slate-50/50 flex justify-between items-center">
-              <h2 className="font-black text-slate-800 uppercase tracking-tight text-lg">Gestión de Clientes</h2>
+            <div className="px-8 py-6 border-b border-slate-100 bg-slate-50/50 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+              <div className="flex items-center gap-4 flex-wrap">
+                <h2 className="font-black text-slate-800 uppercase tracking-tight text-lg">Gestión de Clientes</h2>
+                <select
+                  value={customerTypeFilter}
+                  onChange={(e) => setCustomerTypeFilter(e.target.value)}
+                  className="bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-600 outline-none"
+                >
+                  <option value="ALL">Todos los tipos</option>
+                  {(Object.keys(CustomerTypeLabels) as CustomerType[]).map(t => (
+                    <option key={t} value={t}>{CustomerTypeLabels[t]}</option>
+                  ))}
+                </select>
+              </div>
               <button 
                 onClick={() => {
                   setEditingCustomer(null);
                   setNewCustomerName('');
+                  setNewCustomerAddress('');
+                  setNewCustomerPhone('');
+                  setNewCustomerCuit('');
                   setNewCustomerPriceList('');
+                  setNewCustomerType('DISTRIBUIDOR');
+                  setNewCustomerTaxCondition('CONSUMIDOR_FINAL');
                   setShowNewCustomerForm(true);
                 }}
                 className="bg-blue-600 text-white px-4 py-2 rounded-xl font-black uppercase tracking-widest text-[10px] flex items-center gap-2 hover:bg-blue-700 shadow-md shadow-blue-100 transition-all"
@@ -902,11 +1027,22 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
               </button>
             </div>
             <div className="divide-y divide-slate-100">
-              {customers.map(customer => (
+              {customers
+                .filter(c => customerTypeFilter === 'ALL' || (c.customerType || 'DISTRIBUIDOR') === customerTypeFilter)
+                .map(customer => (
                 <div key={customer.id} className="p-8 hover:bg-slate-50 transition-all flex flex-col md:flex-row md:items-center justify-between gap-6">
                   <div>
-                    <p className="text-xl font-black text-slate-800 uppercase tracking-tight mb-1">{customer.name}</p>
-                    {/* Credit limit hidden as requested */}
+                    <div className="flex items-center gap-2 mb-1">
+                      <p className="text-xl font-black text-slate-800 uppercase tracking-tight">{customer.name}</p>
+                      <span className="px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase bg-blue-50 text-blue-600">
+                        {CustomerTypeLabels[customer.customerType || 'DISTRIBUIDOR']}
+                      </span>
+                    </div>
+                    <p className="text-[11px] font-bold text-slate-400">
+                      {TaxConditionLabels[customer.taxCondition || 'CONSUMIDOR_FINAL']}
+                      {customer.cuit ? ` • CUIT: ${customer.cuit}` : ''}
+                      {customer.phone ? ` • Tel: ${customer.phone}` : ''}
+                    </p>
                   </div>
                   <div className="flex items-center gap-4">
                     <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Lista de Precios:</label>
@@ -930,6 +1066,8 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
                         setNewCustomerAddress(customer.address || '');
                         setNewCustomerPhone(customer.phone || '');
                         setNewCustomerCuit(customer.cuit || '');
+                        setNewCustomerType(customer.customerType || 'DISTRIBUIDOR');
+                        setNewCustomerTaxCondition(customer.taxCondition || 'CONSUMIDOR_FINAL');
                         setShowNewCustomerForm(true);
                       }}
                       className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
@@ -1012,6 +1150,32 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
                         <option key={list.id} value={list.id}>{list.name}</option>
                       ))}
                     </select>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1 mb-2 block">Tipo de Cliente</label>
+                      <select
+                        value={newCustomerType}
+                        onChange={(e) => setNewCustomerType(e.target.value as CustomerType)}
+                        className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-slate-700 outline-none focus:ring-4 focus:ring-blue-500/10 text-xs"
+                      >
+                        {(Object.keys(CustomerTypeLabels) as CustomerType[]).map(t => (
+                          <option key={t} value={t}>{CustomerTypeLabels[t]}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1 mb-2 block">Condición IVA</label>
+                      <select
+                        value={newCustomerTaxCondition}
+                        onChange={(e) => setNewCustomerTaxCondition(e.target.value as TaxCondition)}
+                        className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl font-bold text-slate-700 outline-none focus:ring-4 focus:ring-blue-500/10 text-xs"
+                      >
+                        {(Object.keys(TaxConditionLabels) as TaxCondition[]).map(tc => (
+                          <option key={tc} value={tc}>{TaxConditionLabels[tc]}</option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
                   {/* Credit limit hidden as requested */}
                 </div>
@@ -1213,12 +1377,47 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
                           ))}
                         </select>
                         
+                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1 mb-2 block">Tipo de Comprobante</label>
+                        <select
+                          disabled={editingOrder !== null}
+                          value={orderDocumentType}
+                          onChange={e => setOrderDocumentType(e.target.value as DocumentType)}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-6 py-4 font-bold text-slate-800 mb-4"
+                        >
+                          {(Object.keys(DocumentTypeLabels) as DocumentType[]).map(dt => (
+                            <option key={dt} value={dt}>{DocumentTypeLabels[dt]}</option>
+                          ))}
+                        </select>
+
+                        {!editingOrder && !isCorrectionMode && (
+                          <label className="flex items-center gap-3 p-3 mb-4 bg-blue-50/70 border border-blue-100 rounded-2xl cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={directBilling}
+                              onChange={e => setDirectBilling(e.target.checked)}
+                              className="w-4 h-4 accent-blue-600"
+                            />
+                            <span className="text-[11px] font-black text-blue-700 uppercase tracking-tight">
+                              Impactar directo en Cuenta Corriente (Sin pasar por Producción/Despacho)
+                            </span>
+                          </label>
+                        )}
+
                         <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1 mb-2 block">Fecha de Entrega</label>
                         <input 
                           type="date"
-                          className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-6 py-4 font-bold text-slate-800 outline-none focus:ring-4 focus:ring-blue-500/10"
+                          className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-6 py-4 font-bold text-slate-800 outline-none focus:ring-4 focus:ring-blue-500/10 mb-4"
                           value={deliveryDate}
                           onChange={e => setDeliveryDate(e.target.value)}
+                        />
+
+                        <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1 mb-2 block">Observaciones</label>
+                        <input
+                          type="text"
+                          placeholder="Ej: Facturación directa / Detalle..."
+                          className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-6 py-3 font-bold text-slate-800 outline-none focus:ring-4 focus:ring-blue-500/10"
+                          value={orderNotes}
+                          onChange={e => setOrderNotes(e.target.value)}
                         />
 
                         {selectedCustomerId && customers.find(c => c.id === selectedCustomerId)?.isBlocked && (

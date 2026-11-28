@@ -3,7 +3,7 @@ import React, { useState, useEffect } from 'react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { format } from 'date-fns';
-import { printHTML } from '../utils/print';
+import { printHTML, escapeHtml } from '../utils/print';
 import { 
   BadgeDollarSign, 
   Wallet, 
@@ -31,9 +31,11 @@ import {
   Trash2,
   Receipt,
   User,
-  CreditCard
+  CreditCard,
+  ArrowLeft,
+  Eye
 } from 'lucide-react';
-import { Order, OrderStatus, Customer, PaymentReceipt, UserRole, CreditNote, Product, CashSession } from '../types';
+import { Order, OrderStatus, Customer, PaymentReceipt, UserRole, CreditNote, Product, CashSession, CustomerType, CustomerTypeLabels, DocumentTypeLabels } from '../types';
 import { supabase } from '../supabase';
 
 interface Props {
@@ -44,15 +46,15 @@ interface Props {
   currentUser: { name: string; role: UserRole; email?: string };
   creditNotes: CreditNote[];
   products: Product[];
+  onRefresh?: () => void;
 }
 
-const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCustomers, currentUser, creditNotes, products }) => {
+const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCustomers, currentUser, creditNotes, products, onRefresh }) => {
   const [activeTab, setActiveTab] = useState<'COLLECTION' | 'ACCOUNTS' | 'HISTORY' | 'CREDIT_NOTES' | 'CIERRE_CAJA'>('COLLECTION');
   const [paymentMode, setPaymentMode] = useState<'FIFO' | 'MANUAL'>('FIFO');
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
   const [cashAmount, setCashAmount] = useState<number>(0);
   const [transferAmount, setTransferAmount] = useState<number>(0);
-  const [ivaBoletasAmount, setIvaBoletasAmount] = useState<number>(0);
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
   const [processing, setProcessing] = useState(false);
   const [lastReceipt, setLastReceipt] = useState<PaymentReceipt | null>(null);
@@ -77,21 +79,9 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
   const [sessionHistory, setSessionHistory] = useState<CashSession[]>([]);
   const [viewingSessionHistory, setViewingSessionHistory] = useState(false);
   const [printAfterClosing, setPrintAfterClosing] = useState(true);
-
-  // Blocker for navigation when session is open and has payments
-  const hasOpenSessionWithPayments = !!currentSession && receipts.some(r => new Date(r.createdAt) >= new Date(currentSession.openedAt));
-
-  // Also handle beforeunload
-  useEffect(() => {
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (hasOpenSessionWithPayments) {
-        e.preventDefault();
-        e.returnValue = '';
-      }
-    };
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [hasOpenSessionWithPayments]);
+  const [selectedAccountCustomerId, setSelectedAccountCustomerId] = useState<string | null>(null);
+  const [periodGrouping, setPeriodGrouping] = useState<'DAY' | 'MONTH' | 'YEAR'>('DAY');
+  const [accountTypeFilter, setAccountTypeFilter] = useState<string>('ALL');
 
   useEffect(() => {
     fetchCurrentSession();
@@ -279,11 +269,10 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
       const sessionReceipts = receipts.filter(r => new Date(r.createdAt) >= new Date(currentSession.openedAt));
       const totalCash = sessionReceipts.reduce((acc, r) => acc + (r.cashAmount || 0), 0);
       const totalTransfer = sessionReceipts.reduce((acc, r) => acc + (r.transferAmount || 0), 0);
-      const totalIvaBoletas = sessionReceipts.reduce((acc, r) => acc + (r.ivaBoletasAmount || 0), 0);
-      const expectedCash = currentSession.initialCash + totalCash + totalIvaBoletas;
+      const expectedCash = currentSession.initialCash + totalCash;
 
       const closedAtIso = new Date().toISOString();
-      const notes = closingNotes + (totalIvaBoletas > 0 ? ` | IVA Boletas: $${totalIvaBoletas}` : '');
+      const notes = closingNotes;
 
       const { error } = await supabase
         .from('cash_sessions')
@@ -418,7 +407,7 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
   };
 
   const amountToImpute = cashAmount + transferAmount;
-  const totalReceived = cashAmount + transferAmount + ivaBoletasAmount;
+  const totalReceived = amountToImpute;
 
   const filteredReceipts = receipts.filter(r => {
     const matchesCustomer = r.customerName.toLowerCase().includes(filterCustomer.toLowerCase()) || 
@@ -432,10 +421,21 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
     return matchesCustomer && matchesMode && matchesStart && matchesEnd;
   });
 
+  const getOrderCreditNotesTotal = (orderId: string) => {
+    return creditNotes
+      .filter(cn => cn.orderId === orderId)
+      .reduce((sum, cn) => sum + cn.totalAmount, 0);
+  };
+
+  const getOrderRemaining = (order: Order) => {
+    return Math.max(0, order.totalAmount - order.paidAmount - getOrderCreditNotesTotal(order.id));
+  };
+
   const getCustomerPendingOrders = (customerId: string) => {
-    return orders.filter(o => 
-      o.customerId === customerId && 
-      (o.status === OrderStatus.DISPATCHED || o.status === OrderStatus.PAID_PARTIAL)
+    return orders.filter(o =>
+      o.customerId === customerId &&
+      (o.status === OrderStatus.DISPATCHED || o.status === OrderStatus.PAID_PARTIAL) &&
+      getOrderRemaining(o) > 0
     );
   };
 
@@ -446,43 +446,167 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
     return creditNotes.filter(cn => cn.customerId === customerId && pendingOrderIds.includes(cn.orderId));
   };
 
-  const customerOrders = getCustomerPendingOrders(selectedCustomerId).sort((a, b) => 
+  const customerOrders = getCustomerPendingOrders(selectedCustomerId).sort((a, b) =>
     new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
   );
 
-  const customerCreditNotes = getCustomerCreditNotes(selectedCustomerId).sort((a, b) => 
+  const customerCreditNotes = getCustomerCreditNotes(selectedCustomerId).sort((a, b) =>
     new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
   );
 
-  const calculatedBalance = Math.max(0, 
-    customerOrders.reduce((sum, o) => sum + (o.totalAmount - o.paidAmount), 0) - 
-    customerCreditNotes.reduce((sum, cn) => sum + cn.totalAmount, 0)
-  );
-
+  const totalPendingOrdersAmount = customerOrders.reduce((sum, o) => sum + getOrderRemaining(o), 0);
   const currentCustomerBalance = customers.find(c => c.id === selectedCustomerId)?.balance || 0;
-  const balanceDiscrepancy = Math.abs(currentCustomerBalance - calculatedBalance) > 1;
+  const unallocatedCredit = Math.max(0, totalPendingOrdersAmount - currentCustomerBalance);
 
-  const fixCustomerBalance = async (customerId: string, balance: number) => {
+  // Live preview of payment imputation
+  const paymentPreview = React.useMemo(() => {
+    if (!selectedCustomerId || amountToImpute <= 0) {
+      return { items: [] as { orderId: string; applied: number; remainingAfter: number; status: 'FULL' | 'PARTIAL' }[], excessCredit: 0 };
+    }
+    const targetOrders = paymentMode === 'FIFO'
+      ? customerOrders
+      : customerOrders.filter(o => selectedOrderIds.includes(o.id));
+
+    let pool = amountToImpute;
+    const items: { orderId: string; applied: number; remainingAfter: number; status: 'FULL' | 'PARTIAL' }[] = [];
+
+    for (const order of targetOrders) {
+      if (pool <= 0) break;
+      const rem = getOrderRemaining(order);
+      if (rem <= 0) continue;
+      if (pool >= rem) {
+        items.push({ orderId: order.id, applied: rem, remainingAfter: 0, status: 'FULL' });
+        pool -= rem;
+      } else {
+        items.push({ orderId: order.id, applied: pool, remainingAfter: rem - pool, status: 'PARTIAL' });
+        pool = 0;
+      }
+    }
+    return { items, excessCredit: pool };
+  }, [selectedCustomerId, amountToImpute, paymentMode, customerOrders, selectedOrderIds, creditNotes]);
+
+  const handleApplyCreditBalance = async (customerId: string) => {
     if (!customerId) return;
     setProcessing(true);
     try {
-      const { error } = await supabase
-        .from('customers')
-        .update({ balance: balance })
-        .eq('id', customerId);
-      
+      const { data: appliedAmount, error } = await supabase.rpc('apply_credit_balance_atomic', {
+        p_customer_id: customerId
+      });
       if (error) throw error;
-      
-      setCustomers(prev => prev.map(c => 
-        c.id === customerId ? { ...c, balance: balance } : c
-      ));
-      alert("Saldo sincronizado con éxito.");
-    } catch (err) {
+      onRefresh?.();
+      alert(`✅ Se aplicaron $${Number(appliedAmount || 0).toLocaleString()} de saldo a favor a las comandas pendientes.`);
+    } catch (err: any) {
       console.error(err);
-      alert("Error al sincronizar el saldo.");
+      alert("Error al aplicar saldo a favor: " + (err?.message || err));
     } finally {
       setProcessing(false);
     }
+  };
+
+  // Period summary for receipts (Day / Month / Year)
+  const periodSummary = React.useMemo(() => {
+    const groups: Record<string, { label: string; sortKey: string; count: number; cash: number; transfer: number; iva: number; total: number }> = {};
+    filteredReceipts.forEach(r => {
+      const d = new Date(r.createdAt);
+      if (isNaN(d.getTime())) return;
+      let key = '';
+      let label = '';
+      if (periodGrouping === 'DAY') {
+        key = format(d, 'yyyy-MM-dd');
+        label = format(d, 'dd/MM/yyyy');
+      } else if (periodGrouping === 'MONTH') {
+        key = format(d, 'yyyy-MM');
+        label = format(d, 'MM/yyyy');
+      } else {
+        key = format(d, 'yyyy');
+        label = format(d, 'yyyy');
+      }
+      if (!groups[key]) {
+        groups[key] = { label, sortKey: key, count: 0, cash: 0, transfer: 0, iva: 0, total: 0 };
+      }
+      groups[key].count += 1;
+      groups[key].cash += Number(r.cashAmount || 0);
+      groups[key].transfer += Number(r.transferAmount || 0);
+      groups[key].iva += Number(r.ivaBoletasAmount || 0);
+      groups[key].total += Number(r.amount || 0);
+    });
+    return Object.values(groups).sort((a, b) => b.sortKey.localeCompare(a.sortKey));
+  }, [filteredReceipts, periodGrouping]);
+
+  const exportAccountStatementPDF = (customer: Customer) => {
+    const doc = new jsPDF();
+    doc.setFontSize(20);
+    doc.setTextColor(15, 23, 42);
+    doc.text('CHAZARRETA ERP', 14, 20);
+    doc.setFontSize(12);
+    doc.setTextColor(100, 116, 139);
+    doc.text('RESUMEN DE CUENTA CORRIENTE', 14, 28);
+
+    doc.setFontSize(10);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`CLIENTE: ${customer.name.toUpperCase()}`, 14, 40);
+    doc.text(`EMISIÓN: ${format(new Date(), 'dd/MM/yyyy HH:mm')}`, 14, 46);
+    const balLabel = customer.balance < 0
+      ? `SALDO A FAVOR: $${Math.abs(customer.balance).toLocaleString()}`
+      : `SALDO PENDIENTE: $${customer.balance.toLocaleString()}`;
+    doc.text(balLabel, 14, 52);
+
+    const custOrders = orders.filter(o => o.customerId === customer.id && o.status !== OrderStatus.CANCELLED && o.status !== OrderStatus.PENDING);
+    const custReceipts = receipts.filter(r => r.customerId === customer.id);
+    const custCNs = creditNotes.filter(cn => cn.customerId === customer.id);
+
+    type LedgerRow = { date: string; rawDate: number; concept: string; debe: number; haber: number };
+    const rows: LedgerRow[] = [];
+    custOrders.forEach(o => rows.push({
+      date: format(new Date(o.createdAt), 'dd/MM/yyyy'),
+      rawDate: new Date(o.createdAt).getTime(),
+      concept: `Comanda #ORD-${o.id.toString().substr(0, 6).toUpperCase()}`,
+      debe: o.totalAmount,
+      haber: 0
+    }));
+    custReceipts.forEach(r => {
+      const imputed = Math.max(0, Number(r.amount) - Number(r.ivaBoletasAmount || 0));
+      if (imputed > 0) {
+        rows.push({
+          date: format(new Date(r.createdAt), 'dd/MM/yyyy'),
+          rawDate: new Date(r.createdAt).getTime(),
+          concept: `Recibo #REC-${r.id.toString().substr(0, 6).toUpperCase()}`,
+          debe: 0,
+          haber: imputed
+        });
+      }
+    });
+    custCNs.forEach(cn => rows.push({
+      date: format(new Date(cn.createdAt), 'dd/MM/yyyy'),
+      rawDate: new Date(cn.createdAt).getTime(),
+      concept: `Nota Crédito #NC-${cn.id.toString().substr(0, 6).toUpperCase()}`,
+      debe: 0,
+      haber: cn.totalAmount
+    }));
+
+    rows.sort((a, b) => a.rawDate - b.rawDate);
+    let running = 0;
+    const tableBody = rows.map(r => {
+      running += r.debe - r.haber;
+      return [
+        r.date,
+        r.concept,
+        r.debe > 0 ? `$${r.debe.toLocaleString()}` : '-',
+        r.haber > 0 ? `$${r.haber.toLocaleString()}` : '-',
+        running < 0 ? `-$${Math.abs(running).toLocaleString()} (Favor)` : `$${running.toLocaleString()}`
+      ];
+    });
+
+    autoTable(doc, {
+      startY: 60,
+      head: [['Fecha', 'Comprobante', 'Debe (+)', 'Haber (-)', 'Saldo']],
+      body: tableBody,
+      theme: 'grid',
+      headStyles: { fillColor: [15, 23, 42], textColor: [255, 255, 255] },
+      columnStyles: { 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } }
+    });
+
+    doc.save(`Cuenta_Corriente_${customer.name.replace(/\s+/g, '_')}.pdf`);
   };
 
   const generateCreditNotePDF = (cn: CreditNote) => {
@@ -653,143 +777,65 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
     let remainingAmount = amountToImpute;
 
     if (paymentMode === 'FIFO') {
-      // FIFO Logic: Apply to oldest orders first
       for (const order of customerOrders) {
         if (remainingAmount <= 0) break;
         ordersToPay.push(order.id);
-        remainingAmount -= (order.totalAmount - order.paidAmount);
+        remainingAmount -= getOrderRemaining(order);
       }
     } else {
-      // Manual Logic: Only selected orders
       ordersToPay = selectedOrderIds;
     }
 
     try {
-      // 1. Update Orders Status with Partial Payment Logic
-      let currentPaymentPool = amountToImpute;
-      const receiptDetails: { orderId: string, amountApplied: number, remainingBefore: number, remainingAfter: number }[] = [];
-      
-      // We sort orders by date to ensure consistent application in FIFO
-      const sortedOrdersToProcess = customerOrders.filter(o => ordersToPay.includes(o.id));
+      const { data: receiptData, error: rpcError } = await supabase.rpc('process_payment_atomic', {
+        p_customer_id: selectedCustomerId,
+        p_customer_name: customer.name,
+        p_amount: totalReceived,
+        p_cash_amount: cashAmount,
+        p_transfer_amount: transferAmount,
+        p_iva_boletas_amount: 0,
+        p_payment_mode: paymentMode,
+        p_collected_by: currentUser.name,
+        p_order_ids: ordersToPay,
+        p_amount_to_impute: amountToImpute
+      });
 
-      for (const order of sortedOrdersToProcess) {
-        if (currentPaymentPool <= 0) break;
+      if (rpcError) throw rpcError;
 
-        const remainingOnOrder = order.totalAmount - order.paidAmount;
-        let nextStatus: OrderStatus = order.status;
-        let newPaidAmount = order.paidAmount;
-        let applied = 0;
-
-        if (currentPaymentPool >= remainingOnOrder) {
-          // Covers the whole remaining amount
-          nextStatus = OrderStatus.PAID_FULL;
-          applied = remainingOnOrder;
-          newPaidAmount = order.totalAmount;
-          currentPaymentPool -= remainingOnOrder;
-        } else {
-          // Partial payment
-          nextStatus = OrderStatus.PAID_PARTIAL;
-          applied = currentPaymentPool;
-          newPaidAmount += currentPaymentPool;
-          currentPaymentPool = 0; // Pool exhausted
-        }
-
-        receiptDetails.push({
-          orderId: order.id,
-          amountApplied: applied,
-          remainingBefore: remainingOnOrder,
-          remainingAfter: order.totalAmount - newPaidAmount
-        });
-
-        await updateOrder({ ...order, status: nextStatus, paidAmount: newPaidAmount });
-      }
-
-      // 2. Update balance (only amountToImpute)
-      const newBalance = Math.max(0, customer.balance - amountToImpute);
-      
-      const { error: balanceError } = await supabase
-        .from('customers')
-        .update({ balance: newBalance })
-        .eq('id', selectedCustomerId);
-      if (balanceError) throw balanceError;
-
-      // 3. Create Receipt
-      const receiptDataToInsert = {
-        customer_id: selectedCustomerId,
-        customer_name: customer.name,
-        amount: totalReceived,
-        cash_amount: cashAmount,
-        transfer_amount: transferAmount,
-        iva_boletas_amount: ivaBoletasAmount,
-        payment_mode: paymentMode,
-        order_ids: ordersToPay,
-        collected_by: currentUser.name,
-        details: receiptDetails,
-        created_at: new Date().toISOString()
-      };
-
-      const { data: receiptData, error: receiptError } = await supabase
-        .from('payment_receipts')
-        .insert([receiptDataToInsert])
-        .select()
-        .single();
-      
-      if (receiptError) {
-        console.error("Error saving receipt to database:", receiptError);
-        alert(`Aviso: El cobro se procesó pero no se pudo guardar el comprobante en el historial. (${receiptError.message})`);
-      }
-
-      // 4. Update local customers
-      setCustomers(prev => prev.map(c => 
-        c.id === selectedCustomerId ? { ...c, balance: newBalance } : c
-      ));
-
-      const finalReceipt: PaymentReceipt = receiptData ? {
+      const finalReceipt: PaymentReceipt = {
         id: receiptData.id,
         customerId: receiptData.customer_id,
         customerName: receiptData.customer_name,
-        amount: receiptData.amount,
-        cashAmount: receiptData.cash_amount,
-        transferAmount: receiptData.transfer_amount,
-        ivaBoletasAmount: receiptData.iva_boletas_amount || 0,
+        amount: Number(receiptData.amount),
+        cashAmount: Number(receiptData.cash_amount),
+        transferAmount: Number(receiptData.transfer_amount),
+        ivaBoletasAmount: Number(receiptData.iva_boletas_amount || 0),
         paymentMode: receiptData.payment_mode,
-        orderIds: receiptData.order_ids,
+        orderIds: receiptData.order_ids || ordersToPay,
         collectedBy: receiptData.collected_by,
-        details: receiptData.details,
+        details: receiptData.details || [],
         createdAt: receiptData.created_at
-      } : {
-        id: 'TEMP-' + Math.random(),
-        customerId: selectedCustomerId,
-        customerName: customer.name,
-        amount: totalReceived,
-        cashAmount,
-        transferAmount,
-        ivaBoletasAmount,
-        paymentMode,
-        orderIds: ordersToPay,
-        collectedBy: currentUser.name,
-        details: receiptDetails,
-        createdAt: new Date().toISOString()
       };
-      
+
+      const newBalance = customer.balance - amountToImpute;
+      setCustomers(prev => prev.map(c =>
+        c.id === selectedCustomerId ? { ...c, balance: newBalance } : c
+      ));
+
       setLastReceipt(finalReceipt);
-      
-      // Automatic print after payment
       printThermalTicket(finalReceipt);
-      
-      // Update local receipts state to show immediately in history
       setReceipts(prev => [finalReceipt, ...prev]);
-      
-      fetchGlobalReceipts(); // Refresh history from server as well
-      
+
+      fetchGlobalReceipts();
+      onRefresh?.();
+
       setCashAmount(0);
       setTransferAmount(0);
-      setIvaBoletasAmount(0);
       setSelectedOrderIds([]);
-      
-    } catch (err) {
+
+    } catch (err: any) {
       console.error(err);
-      alert("Error al procesar el cobro. Verifique la conexión.");
+      alert("Error al procesar el cobro: " + (err?.message || "Verifique la conexión."));
     } finally {
       setProcessing(false);
     }
@@ -798,78 +844,27 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
 
 
   const handleVoidPayment = async (receipt: PaymentReceipt) => {
-    console.log("VOID PROCESS START - Receipt:", receipt);
     try {
       setProcessing(true);
-      
-      const details = typeof receipt.details === 'string' ? JSON.parse(receipt.details) : (receipt.details || []);
-      const orderIds = typeof receipt.orderIds === 'string' ? JSON.parse(receipt.orderIds) : (receipt.orderIds || []);
 
-      console.log("Voiding - Details:", details, "OrderIds:", orderIds);
+      const { error: rpcError } = await supabase.rpc('void_payment_atomic', {
+        p_receipt_id: receipt.id,
+        p_voided_by: currentUser.name
+      });
 
-      // 1. Revert Orders
-      if (details.length > 0) {
-        for (const detail of details) {
-          const order = orders.find(o => String(o.id) === String(detail.orderId));
-          if (order) {
-            const newPaidAmount = Math.max(0, order.paidAmount - detail.amountApplied);
-            let nextStatus = order.status;
-            
-            if (newPaidAmount === 0) {
-              nextStatus = OrderStatus.DISPATCHED;
-            } else if (newPaidAmount < order.totalAmount) {
-              nextStatus = OrderStatus.PAID_PARTIAL;
-            }
-            
-            console.log(`Updating order ${order.id}: ${order.paidAmount} -> ${newPaidAmount}`);
-            await updateOrder({ ...order, status: nextStatus, paidAmount: newPaidAmount });
-          }
-        }
-      } else if (orderIds.length > 0) {
-        for (const orderId of orderIds) {
-          const order = orders.find(o => String(o.id) === String(orderId));
-          if (order) {
-            await updateOrder({ ...order, status: OrderStatus.DISPATCHED, paidAmount: 0 });
-          }
-        }
-      }
+      if (rpcError) throw rpcError;
 
-      // 2. Revert Customer Balance
       const customer = customers.find(c => c.id === receipt.customerId);
       if (customer) {
         const amountToRevert = Number(receipt.amount) - (Number(receipt.ivaBoletasAmount) || 0);
         const newBalance = Number(customer.balance) + amountToRevert;
-        
-        const { error: balanceError } = await supabase
-          .from('customers')
-          .update({ balance: newBalance })
-          .eq('id', receipt.customerId);
-        
-        if (balanceError) throw balanceError;
-
-        setCustomers(prev => prev.map(c => 
+        setCustomers(prev => prev.map(c =>
           c.id === receipt.customerId ? { ...c, balance: newBalance } : c
         ));
       }
 
-      // 3. Delete Receipt
-      const { error: deleteError } = await supabase
-        .from('payment_receipts')
-        .delete()
-        .eq('id', receipt.id);
-      
-      if (deleteError) throw deleteError;
-
-      // 4. Audit Log
-      await supabase.from('audit_logs').insert([{
-        user_id: currentUser.name,
-        action: 'VOID_PAYMENT',
-        target_id: receipt.id,
-        old_value: JSON.stringify(receipt),
-        new_value: null
-      }]);
-
       setReceipts(prev => prev.filter(r => r.id !== receipt.id));
+      onRefresh?.();
       alert("✅ Cobro anulado correctamente.");
     } catch (err: any) {
       console.error("VOID ERROR:", err);
@@ -907,10 +902,10 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
       <div class="line"></div>
       <div class="flex"><span>FECHA:</span> <span>${dateStr}</span></div>
       <div class="flex"><span>RECIBO:</span> <span>#${receipt.id.toString().substr(0,8).toUpperCase()}</span></div>
-      <div class="flex"><span>COBRADO POR:</span> <span>${receipt.collectedBy}</span></div>
+      <div class="flex"><span>COBRADO POR:</span> <span>${escapeHtml(receipt.collectedBy)}</span></div>
       <div class="line"></div>
       <div class="bold">CLIENTE:</div>
-      <div>${receipt.customerName}</div>
+      <div>${escapeHtml(receipt.customerName)}</div>
       <div class="line"></div>
       <div class="bold">DETALLE DE PAGO:</div>
       <div class="flex"><span>EFECTIVO:</span> <span>$${receipt.cashAmount.toLocaleString()}</span></div>
@@ -1095,77 +1090,27 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
       </header>
 
       {activeTab === 'COLLECTION' ? (
-        !currentSession ? (
-          <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-xl overflow-hidden p-12 text-center animate-in fade-in slide-in-from-bottom-4">
-            <div className="w-20 h-20 bg-amber-50 text-amber-600 rounded-full flex items-center justify-center mx-auto mb-6">
-              <Lock size={40} />
-            </div>
-            <h2 className="text-3xl font-black text-slate-800 uppercase tracking-tight mb-4">La Caja está Cerrada</h2>
-            <p className="text-slate-500 font-medium max-w-md mx-auto mb-8">
-              Para comenzar a registrar cobros y gestionar las cuentas, debes abrir una nueva sesión de caja.
-            </p>
-            
-            {!showOpenSessionForm ? (
-              <button 
-                onClick={() => setShowOpenSessionForm(true)}
-                className="px-10 py-5 bg-blue-600 text-white font-black uppercase tracking-[0.2em] text-xs rounded-2xl shadow-xl hover:bg-blue-700 transition-all flex items-center gap-3 mx-auto"
-              >
-                <Unlock size={18} /> Abrir Nueva Caja
-              </button>
-            ) : (
-              <div className="max-w-sm mx-auto bg-slate-50 p-8 rounded-3xl border border-slate-100 animate-in zoom-in-95">
-                {openSessionError && (
-                  <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-600 text-xs rounded-xl font-medium text-left">
-                    {openSessionError}
-                  </div>
-                )}
-                <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-3 text-left">Efectivo Inicial (Fondo de Caja)</label>
-                <div className="relative mb-6">
-                  <span className="absolute left-6 top-1/2 -translate-y-1/2 text-slate-400 font-black">$</span>
-                  <input 
-                    type="number"
-                    value={initialCashInput}
-                    onChange={e => setInitialCashInput(e.target.value === '' ? '' : Number(e.target.value))}
-                    className="w-full bg-white border border-slate-200 rounded-2xl px-10 py-4 font-black text-slate-800 outline-none focus:ring-4 focus:ring-blue-500/10"
-                    placeholder="0.00"
-                  />
-                </div>
-                <div className="flex gap-3">
-                  <button 
-                    onClick={() => setShowOpenSessionForm(false)}
-                    className="flex-1 py-4 bg-white text-slate-500 font-black uppercase tracking-widest text-[10px] rounded-2xl border border-slate-200 hover:bg-slate-100 transition-all"
-                  >
-                    Cancelar
-                  </button>
-                  <button 
-                    onClick={handleOpenSession}
-                    disabled={processing}
-                    className="flex-1 py-4 bg-blue-600 text-white font-black uppercase tracking-widest text-[10px] rounded-2xl hover:bg-blue-700 transition-all shadow-lg"
-                  >
-                    {processing ? 'Abriendo...' : 'Confirmar'}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        ) : (
           <div className="space-y-6">
-            <div className="flex justify-end mb-4">
-            <div className="flex bg-white p-1 rounded-xl border border-slate-200 shadow-sm">
-              <button 
-                onClick={() => setPaymentMode('FIFO')}
-                className={`px-4 py-2 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${paymentMode === 'FIFO' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'}`}
-              >
-                Método FIFO
-              </button>
-              <button 
-                onClick={() => setPaymentMode('MANUAL')}
-                className={`px-4 py-2 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${paymentMode === 'MANUAL' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'}`}
-              >
-                Selección Manual
-              </button>
+            <div className="flex justify-between items-center mb-4">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-500">
+                <span className={`w-2.5 h-2.5 rounded-full ${currentSession ? 'bg-emerald-500' : 'bg-slate-300'}`}></span>
+                {currentSession ? 'Turno de caja activo' : 'Cobranza directa habilitada (sin bloqueo de caja)'}
+              </div>
+              <div className="flex bg-white p-1 rounded-xl border border-slate-200 shadow-sm">
+                <button 
+                  onClick={() => setPaymentMode('FIFO')}
+                  className={`px-4 py-2 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${paymentMode === 'FIFO' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'}`}
+                >
+                  Método FIFO
+                </button>
+                <button 
+                  onClick={() => setPaymentMode('MANUAL')}
+                  className={`px-4 py-2 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${paymentMode === 'MANUAL' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'}`}
+                >
+                  Selección Manual
+                </button>
+              </div>
             </div>
-          </div>
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         <div className="lg:col-span-4 space-y-6">
           <div className="bg-white p-8 rounded-[2.5rem] border border-slate-200 shadow-xl shadow-slate-200/50">
@@ -1182,15 +1127,12 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
                 >
                   <option value="">Seleccionar Distribuidor...</option>
                   {customers.map(c => {
-                    const pendingOrders = getCustomerPendingOrders(c.id);
-                    const pendingTotal = pendingOrders.reduce((sum, o) => sum + (o.totalAmount - o.paidAmount), 0);
-                    const cNotes = getCustomerCreditNotes(c.id);
-                    const cNotesTotal = cNotes.reduce((sum, cn) => sum + cn.totalAmount, 0);
-                    const calculatedBal = Math.max(0, pendingTotal - cNotesTotal);
-                    const displayBalance = Math.abs(c.balance - calculatedBal) > 1 ? calculatedBal : c.balance;
+                    const label = c.balance < 0
+                      ? `A favor: $${Math.abs(c.balance).toLocaleString()}`
+                      : `Saldo: $${c.balance.toLocaleString()}`;
                     return (
                       <option key={c.id} value={c.id}>
-                        {c.name} (Saldo: ${displayBalance.toLocaleString()})
+                        {c.name} ({label})
                       </option>
                     );
                   })}
@@ -1198,31 +1140,34 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
               </div>
 
               {selectedCustomerId && (
-                <div className="p-6 bg-slate-900 rounded-3xl text-white shadow-xl animate-in fade-in slide-in-from-top-2">
+                <div className={`p-6 rounded-3xl text-white shadow-xl animate-in fade-in slide-in-from-top-2 ${currentCustomerBalance < 0 ? 'bg-emerald-900' : 'bg-slate-900'}`}>
                   <div className="flex items-center justify-between mb-2">
-                    <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400">Estado de Cuenta</p>
-                    {balanceDiscrepancy && (
+                    <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-300">Estado de Cuenta</p>
+                    {unallocatedCredit > 0 && (
                       <button 
-                        onClick={() => fixCustomerBalance(selectedCustomerId, calculatedBalance)}
-                        className="flex items-center gap-1 px-2 py-0.5 bg-amber-500/20 text-amber-400 rounded-full text-[8px] font-black uppercase tracking-widest border border-amber-500/30 hover:bg-amber-500/30 transition-all"
-                        title="Sincronizar saldo con deudas actuales"
+                        onClick={() => handleApplyCreditBalance(selectedCustomerId)}
+                        disabled={processing}
+                        className="flex items-center gap-1 px-2.5 py-1 bg-emerald-500/20 text-emerald-300 rounded-full text-[9px] font-black uppercase tracking-widest border border-emerald-400/30 hover:bg-emerald-500/30 transition-all"
+                        title="Aplicar saldo a favor acumulado a las comandas pendientes"
                       >
-                        <RefreshCw size={8} className={processing ? "animate-spin" : ""} /> Sincronizar
+                        <RefreshCw size={10} className={processing ? "animate-spin" : ""} /> Aplicar Saldo a Favor (${unallocatedCredit.toLocaleString()})
                       </button>
                     )}
                   </div>
                   <div className="flex items-end justify-between">
                     <div>
                       <p className="text-3xl font-black tracking-tighter">
-                        ${(balanceDiscrepancy ? calculatedBalance : currentCustomerBalance).toLocaleString()}
+                        ${Math.abs(currentCustomerBalance).toLocaleString()}
                       </p>
-                      <p className="text-[10px] font-bold text-blue-400 uppercase tracking-widest">Saldo Total Pendiente</p>
+                      <p className={`text-[10px] font-bold uppercase tracking-widest ${currentCustomerBalance < 0 ? 'text-emerald-300' : currentCustomerBalance === 0 ? 'text-emerald-400' : 'text-blue-400'}`}>
+                        {currentCustomerBalance < 0 ? 'Saldo a Favor del Cliente' : currentCustomerBalance === 0 ? 'Cuenta Al Día' : 'Saldo Deudor Pendiente'}
+                      </p>
                     </div>
                     <div className="text-right">
                       <p className="text-lg font-bold text-slate-300 tracking-tight">
                         {customerOrders.length}
                       </p>
-                      <p className="text-[9px] font-bold text-slate-500 uppercase">Comandas</p>
+                      <p className="text-[9px] font-bold text-slate-400 uppercase">Comandas</p>
                     </div>
                   </div>
                 </div>
@@ -1260,33 +1205,19 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
                     />
                   </div>
                 </div>
-
-                <div className="p-4 bg-purple-50/50 border border-purple-100 rounded-2xl">
-                  <label className="flex items-center gap-2 text-[10px] font-black text-purple-600 uppercase tracking-widest mb-2">
-                    <Percent size={14} /> IvaBoletas
-                  </label>
-                  <div className="relative">
-                    <span className="absolute left-4 top-1/2 -translate-y-1/2 text-purple-400 font-black">$</span>
-                    <input 
-                      type="number"
-                      className="w-full pl-8 pr-4 py-3 bg-white border border-purple-100 rounded-xl outline-none font-black text-slate-800"
-                      value={ivaBoletasAmount || ''}
-                      onChange={e => setIvaBoletasAmount(parseFloat(e.target.value) || 0)}
-                      onWheel={(e) => e.currentTarget.blur()}
-                    />
-                  </div>
-                </div>
               </div>
 
-              <div className="bg-slate-900 p-6 rounded-[2rem] text-white">
-                <div className="flex justify-between items-end mb-2">
-                  <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">A Imputar (Deuda)</span>
-                  <span className="text-2xl font-black tracking-tighter">${amountToImpute.toLocaleString()}</span>
-                </div>
+              <div className="bg-slate-900 p-6 rounded-[2rem] text-white space-y-2">
                 <div className="flex justify-between items-end">
-                  <span className="text-[10px] font-black text-purple-400 uppercase tracking-widest">Total Recibido</span>
+                  <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Total a Imputar</span>
                   <span className="text-4xl font-black tracking-tighter">${totalReceived.toLocaleString()}</span>
                 </div>
+                {paymentPreview.excessCredit > 0 && (
+                  <div className="flex justify-between items-end pt-1 border-t border-white/10">
+                    <span className="text-[10px] font-black text-emerald-400 uppercase tracking-widest">Queda como Saldo a Favor</span>
+                    <span className="text-lg font-black text-emerald-400 tracking-tighter">+${paymentPreview.excessCredit.toLocaleString()}</span>
+                  </div>
+                )}
               </div>
 
               <button 
@@ -1415,7 +1346,11 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
                   ))}
 
                   {/* List Orders */}
-                  {customerOrders.map((order, index) => (
+                  {customerOrders.map((order, index) => {
+                    const orderRemaining = getOrderRemaining(order);
+                    const cnDiscount = getOrderCreditNotesTotal(order.id);
+                    const previewItem = paymentPreview.items.find(p => p.orderId === order.id);
+                    return (
                     <div 
                       key={order.id} 
                       onClick={() => toggleOrderSelection(order.id)}
@@ -1430,32 +1365,51 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
                           selectedOrderIds.includes(order.id) ? <CheckSquare className="text-blue-600" size={20} /> : <Square className="text-slate-300" size={20} />
                         )}
                         <div>
-                          <div className="flex items-center gap-2 mb-1">
+                          <div className="flex items-center gap-2 mb-1 flex-wrap">
                             <p className="font-black text-slate-800 uppercase text-lg tracking-tight leading-none">{order.customerName}</p>
                             {paymentMode === 'FIFO' && index === 0 && (
                               <span className="text-[8px] font-black bg-amber-100 text-amber-600 px-2 py-0.5 rounded-full uppercase">Próxima a Cobrar</span>
                             )}
+                            {previewItem && (
+                              <span className={`text-[9px] font-black px-2.5 py-0.5 rounded-full uppercase ${
+                                previewItem.status === 'FULL'
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : 'bg-blue-100 text-blue-700'
+                              }`}>
+                                {previewItem.status === 'FULL'
+                                  ? `✓ Cancela 100% ($${previewItem.applied.toLocaleString()})`
+                                  : `◐ Parcial: -$${previewItem.applied.toLocaleString()} (Resta $${previewItem.remainingAfter.toLocaleString()})`}
+                              </span>
+                            )}
                           </div>
                           <div className="flex items-center gap-3">
-                            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">#ORD-{order.id.toString().substr(0,6).toUpperCase()}</p>
+                            <span className="text-[9px] font-black bg-slate-100 text-slate-600 px-2 py-0.5 rounded uppercase">
+                              {DocumentTypeLabels[order.documentType || 'COMANDA']}
+                            </span>
+                            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">
+                              {order.documentNumber || `#ORD-${order.id.toString().substr(0,6).toUpperCase()}`}
+                            </p>
                             <p className="text-[10px] text-slate-300 font-bold uppercase">{new Date(order.createdAt).toLocaleDateString()}</p>
                           </div>
                         </div>
                       </div>
                       <div className="text-right">
                         <div className="flex flex-col items-end">
-                          <p className="text-2xl font-black text-slate-900 tracking-tighter">${(order.totalAmount - order.paidAmount).toLocaleString()}</p>
+                          <p className="text-2xl font-black text-slate-900 tracking-tighter">${orderRemaining.toLocaleString()}</p>
                           <div className="flex gap-2 text-[9px] font-bold uppercase text-slate-400">
                             <span>Total: ${order.totalAmount.toLocaleString()}</span>
                             {order.paidAmount > 0 && (
                               <span className="text-blue-500">Pagado: ${order.paidAmount.toLocaleString()}</span>
+                            )}
+                            {cnDiscount > 0 && (
+                              <span className="text-amber-600">NC: -${cnDiscount.toLocaleString()}</span>
                             )}
                           </div>
                         </div>
                         <p className="text-[10px] font-bold text-slate-400 uppercase mt-1">Saldo Pendiente</p>
                       </div>
                     </div>
-                  ))}
+                  );})}
                 </>
               )}
             </div>
@@ -1463,13 +1417,171 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
         </div>
       </div>
     </div>
-  )
 ) : activeTab === 'ACCOUNTS' ? (
+        selectedAccountCustomerId ? (() => {
+          const accCustomer = customers.find(c => c.id === selectedAccountCustomerId);
+          if (!accCustomer) return null;
+          const accOrders = orders.filter(o => o.customerId === accCustomer.id && o.status !== OrderStatus.CANCELLED && o.status !== OrderStatus.PENDING);
+          const accPendingOrders = getCustomerPendingOrders(accCustomer.id);
+          const accReceipts = receipts.filter(r => r.customerId === accCustomer.id);
+          const accCNs = creditNotes.filter(cn => cn.customerId === accCustomer.id);
+          const accUnallocatedCredit = Math.max(0, accPendingOrders.reduce((s, o) => s + getOrderRemaining(o), 0) - accCustomer.balance);
+
+          type LedgerItem = { id: string; date: string; rawTime: number; type: 'ORDER' | 'PAYMENT' | 'NC'; concept: string; detail: string; debe: number; haber: number };
+          const ledger: LedgerItem[] = [];
+          accOrders.forEach(o => ledger.push({
+            id: `o-${o.id}`,
+            date: o.createdAt,
+            rawTime: new Date(o.createdAt).getTime(),
+            type: 'ORDER',
+            concept: `${DocumentTypeLabels[o.documentType || 'COMANDA']} ${o.documentNumber || `#ORD-${o.id.toString().substr(0, 6).toUpperCase()}`}`,
+            detail: o.status === OrderStatus.PAID_FULL ? 'Pagada' : o.status === OrderStatus.PAID_PARTIAL ? 'Pago Parcial' : 'Pendiente',
+            debe: o.totalAmount,
+            haber: 0
+          }));
+          accReceipts.forEach(r => {
+            const imputed = Math.max(0, Number(r.amount) - Number(r.ivaBoletasAmount || 0));
+            ledger.push({
+              id: `r-${r.id}`,
+              date: r.createdAt,
+              rawTime: new Date(r.createdAt).getTime(),
+              type: 'PAYMENT',
+              concept: `Recibo #REC-${r.id.toString().substr(0, 6).toUpperCase()}`,
+              detail: `Ef: $${r.cashAmount.toLocaleString()} | Tr: $${r.transferAmount.toLocaleString()}${r.ivaBoletasAmount ? ` | IVA: $${r.ivaBoletasAmount.toLocaleString()}` : ''}`,
+              debe: 0,
+              haber: imputed
+            });
+          });
+          accCNs.forEach(cn => ledger.push({
+            id: `cn-${cn.id}`,
+            date: cn.createdAt,
+            rawTime: new Date(cn.createdAt).getTime(),
+            type: 'NC',
+            concept: `Nota de Crédito #NC-${cn.id.toString().substr(0, 6).toUpperCase()}`,
+            detail: cn.reason || 'Devolución / Ajuste',
+            debe: 0,
+            haber: cn.totalAmount
+          }));
+          ledger.sort((a, b) => a.rawTime - b.rawTime);
+          let runningBal = 0;
+          const ledgerWithBalance = ledger.map(item => {
+            runningBal += item.debe - item.haber;
+            return { ...item, runningBalance: runningBal };
+          }).reverse();
+
+          return (
+            <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <button
+                  onClick={() => setSelectedAccountCustomerId(null)}
+                  className="flex items-center gap-2 px-5 py-3 bg-white border border-slate-200 rounded-2xl text-xs font-black uppercase tracking-widest text-slate-600 hover:bg-slate-50 transition-all w-fit"
+                >
+                  <ArrowLeft size={16} /> Volver a Cuentas Corrientes
+                </button>
+                <div className="flex flex-wrap gap-3">
+                  {accUnallocatedCredit > 0 && (
+                    <button
+                      onClick={() => handleApplyCreditBalance(accCustomer.id)}
+                      disabled={processing}
+                      className="flex items-center gap-2 px-5 py-3 bg-emerald-600 text-white rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-emerald-700 transition-all shadow-lg"
+                    >
+                      <RefreshCw size={16} /> Aplicar Saldo a Favor (${accUnallocatedCredit.toLocaleString()})
+                    </button>
+                  )}
+                  <button
+                    onClick={() => exportAccountStatementPDF(accCustomer)}
+                    className="flex items-center gap-2 px-5 py-3 bg-white border border-slate-200 text-slate-700 rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-slate-50 transition-all"
+                  >
+                    <Download size={16} /> Exportar Resumen PDF
+                  </button>
+                  <button
+                    onClick={() => {
+                      setSelectedCustomerId(accCustomer.id);
+                      setActiveTab('COLLECTION');
+                    }}
+                    className="flex items-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-blue-700 transition-all shadow-lg"
+                  >
+                    <Wallet size={16} /> Registrar Cobro
+                  </button>
+                </div>
+              </div>
+
+              <div className="bg-slate-900 text-white p-8 rounded-[2.5rem] shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-6">
+                <div>
+                  <p className="text-[10px] font-black uppercase tracking-[0.2em] text-blue-400 mb-1">Ficha de Cuenta Corriente</p>
+                  <h2 className="text-3xl font-black uppercase tracking-tight">{accCustomer.name}</h2>
+                  <p className="text-xs text-slate-400 font-bold mt-1">
+                    {accCustomer.phone ? `Tel: ${accCustomer.phone} • ` : ''}
+                    {accCustomer.cuit ? `CUIT: ${accCustomer.cuit}` : ''}
+                  </p>
+                </div>
+                <div className="flex gap-8">
+                  <div>
+                    <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                      {accCustomer.balance < 0 ? 'Saldo a Favor' : 'Saldo Actual'}
+                    </p>
+                    <p className={`text-3xl font-black tracking-tighter ${accCustomer.balance < 0 ? 'text-emerald-400' : accCustomer.balance === 0 ? 'text-emerald-400' : 'text-white'}`}>
+                      ${Math.abs(accCustomer.balance).toLocaleString()}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Comandas Abiertas</p>
+                    <p className="text-3xl font-black tracking-tighter text-amber-400">{accPendingOrders.length}</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-xl overflow-hidden">
+                <div className="px-8 py-6 border-b border-slate-100 bg-slate-50/50">
+                  <h3 className="font-black text-slate-800 uppercase tracking-tight text-lg">Extracto de Movimientos (Debe / Haber)</h3>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left">
+                    <thead className="bg-slate-50 border-b border-slate-100">
+                      <tr>
+                        <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Fecha</th>
+                        <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Comprobante</th>
+                        <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Detalle</th>
+                        <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Debe (+)</th>
+                        <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Haber (-)</th>
+                        <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Saldo</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {ledgerWithBalance.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="p-16 text-center text-slate-300 font-black uppercase tracking-widest">Sin movimientos registrados</td>
+                        </tr>
+                      ) : ledgerWithBalance.map(row => (
+                        <tr key={row.id} className="hover:bg-slate-50 transition-colors">
+                          <td className="px-8 py-4 text-xs font-bold text-slate-600">{format(new Date(row.date), 'dd/MM/yyyy HH:mm')}</td>
+                          <td className="px-8 py-4">
+                            <span className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase ${
+                              row.type === 'ORDER' ? 'bg-slate-100 text-slate-700' : row.type === 'PAYMENT' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+                            }`}>
+                              {row.concept}
+                            </span>
+                          </td>
+                          <td className="px-8 py-4 text-xs font-medium text-slate-500">{row.detail}</td>
+                          <td className="px-8 py-4 text-right font-black text-slate-800 text-sm">{row.debe > 0 ? `$${row.debe.toLocaleString()}` : '-'}</td>
+                          <td className="px-8 py-4 text-right font-black text-emerald-600 text-sm">{row.haber > 0 ? `-$${row.haber.toLocaleString()}` : '-'}</td>
+                          <td className={`px-8 py-4 text-right font-black text-sm ${row.runningBalance < 0 ? 'text-emerald-600' : 'text-slate-900'}`}>
+                            {row.runningBalance < 0 ? `-$${Math.abs(row.runningBalance).toLocaleString()} (Favor)` : `$${row.runningBalance.toLocaleString()}`}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          );
+        })() : (
         <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
             <StatsCard 
               title="Deuda Total" 
-              value={`$${customers.reduce((acc, c) => acc + c.balance, 0).toLocaleString()}`} 
+              value={`$${customers.reduce((acc, c) => acc + Math.max(0, c.balance), 0).toLocaleString()}`} 
               subtitle="Cuentas por cobrar" 
               icon={<TrendingDown size={24}/>} 
               color="red" 
@@ -1477,7 +1589,7 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
             <StatsCard 
               title="Clientes con Deuda" 
               value={customers.filter(c => c.balance > 0).length.toString()} 
-              subtitle="De un total de 12" 
+              subtitle={`De un total de ${customers.length}`} 
               icon={<Users size={24}/>} 
               color="amber" 
             />
@@ -1490,7 +1602,7 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
             />
             <StatsCard 
               title="Promedio Deuda" 
-              value={`$${Math.round(customers.reduce((acc, c) => acc + c.balance, 0) / (customers.filter(c => c.balance > 0).length || 1)).toLocaleString()}`} 
+              value={`$${Math.round(customers.reduce((acc, c) => acc + Math.max(0, c.balance), 0) / (customers.filter(c => c.balance > 0).length || 1)).toLocaleString()}`} 
               subtitle="Por distribuidor" 
               icon={<Calculator size={24}/>} 
               color="blue" 
@@ -1498,17 +1610,27 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
           </div>
 
           <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-xl overflow-hidden">
-            <div className="px-8 py-6 border-b border-slate-100 bg-slate-50/50 flex items-center justify-between">
+            <div className="px-8 py-6 border-b border-slate-100 bg-slate-50/50 flex flex-col md:flex-row md:items-center justify-between gap-4">
               <h2 className="font-black text-slate-800 uppercase tracking-tight text-lg flex items-center gap-2">
                 <LayoutDashboard className="text-blue-500" size={20} /> Estado General de Cuentas
               </h2>
+              <select
+                value={accountTypeFilter}
+                onChange={e => setAccountTypeFilter(e.target.value)}
+                className="bg-white border border-slate-200 rounded-xl px-4 py-2 text-xs font-bold text-slate-600 outline-none w-fit"
+              >
+                <option value="ALL">Todos los Clientes</option>
+                {(Object.keys(CustomerTypeLabels) as CustomerType[]).map(t => (
+                  <option key={t} value={t}>{CustomerTypeLabels[t]}</option>
+                ))}
+              </select>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left">
                 <thead className="bg-slate-50 border-b border-slate-100">
                   <tr>
                     <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Distribuidor</th>
-                    <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Saldo Pendiente</th>
+                    <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Saldo Actual</th>
                     {(currentUser.role === UserRole.ADMIN || currentUser.role === UserRole.MANAGER || currentUser.role === UserRole.COLLECTION) && (
                       <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Límite Crédito</th>
                     )}
@@ -1516,20 +1638,17 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
                     <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-center">Comandas</th>
                     <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-center">N. Crédito</th>
                     <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Último Pago</th>
-                    <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-center">Estado</th>
+                    <th className="px-8 py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-center">Estado y Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {customers.map(customer => {
+                  {customers
+                    .filter(c => accountTypeFilter === 'ALL' || (c.customerType || 'DISTRIBUIDOR') === accountTypeFilter)
+                    .map(customer => {
                     const lastPayment = receipts.find(r => r.customerId === customer.id);
-                    const pendingOrders = orders.filter(o => o.customerId === customer.id && (o.status === OrderStatus.DISPATCHED || o.status === OrderStatus.PAID_PARTIAL));
+                    const pendingOrders = getCustomerPendingOrders(customer.id);
                     const pendingOrderIds = pendingOrders.map(o => o.id);
                     const rowCreditNotes = creditNotes.filter(cn => cn.customerId === customer.id && pendingOrderIds.includes(cn.orderId));
-                    
-                    const rowPendingTotal = pendingOrders.reduce((sum, o) => sum + (o.totalAmount - o.paidAmount), 0);
-                    const rowCreditNotesTotal = rowCreditNotes.reduce((sum, cn) => sum + cn.totalAmount, 0);
-                    const rowCalculatedBalance = Math.max(0, rowPendingTotal - rowCreditNotesTotal);
-                    const rowDiscrepancy = Math.abs(customer.balance - rowCalculatedBalance) > 1;
 
                     return (
                       <tr key={customer.id} className="hover:bg-slate-50 transition-colors">
@@ -1539,17 +1658,17 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
                         </td>
                         <td className="px-8 py-6 text-right">
                           <div className="flex flex-col items-end">
-                            <p className="text-lg font-black text-slate-900 tracking-tighter">
-                              ${(rowDiscrepancy ? rowCalculatedBalance : customer.balance).toLocaleString()}
-                            </p>
-                            {rowDiscrepancy && (
-                              <button 
-                                onClick={() => fixCustomerBalance(customer.id, rowCalculatedBalance)}
-                                className="mt-1 flex items-center gap-1 px-2 py-0.5 bg-amber-500/10 text-amber-600 rounded-full text-[8px] font-black uppercase tracking-widest border border-amber-200 hover:bg-amber-200 transition-all"
-                                title="El saldo guardado no coincide con la suma de deudas. Pulse para corregir."
-                              >
-                                <RefreshCw size={8} className={processing ? "animate-spin" : ""} /> Sincronizar
-                              </button>
+                            {customer.balance < 0 ? (
+                              <>
+                                <p className="text-lg font-black text-emerald-600 tracking-tighter">
+                                  +${Math.abs(customer.balance).toLocaleString()}
+                                </p>
+                                <span className="text-[8px] font-black uppercase bg-emerald-50 text-emerald-600 px-2 py-0.5 rounded-full">Saldo a Favor</span>
+                              </>
+                            ) : (
+                              <p className="text-lg font-black text-slate-900 tracking-tighter">
+                                ${customer.balance.toLocaleString()}
+                              </p>
                             )}
                           </div>
                         </td>
@@ -1588,7 +1707,7 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
                           )}
                         </td>
                         <td className="px-8 py-6 text-center">
-                          <div className="flex items-center justify-center gap-3">
+                          <div className="flex items-center justify-center gap-2">
                             {customer.isBlocked ? (
                               <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-red-600 text-white rounded-full text-[9px] font-black uppercase tracking-widest border border-red-700 shadow-sm">
                                 <Lock size={10} /> BLOQUEADO
@@ -1620,6 +1739,25 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
                             })()}
 
                             <button
+                              onClick={() => setSelectedAccountCustomerId(customer.id)}
+                              className="p-2 rounded-xl bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white transition-all"
+                              title="Ver Ficha de Cuenta Corriente"
+                            >
+                              <Eye size={16} />
+                            </button>
+
+                            <button
+                              onClick={() => {
+                                setSelectedCustomerId(customer.id);
+                                setActiveTab('COLLECTION');
+                              }}
+                              className="p-2 rounded-xl bg-emerald-50 text-emerald-600 hover:bg-emerald-600 hover:text-white transition-all"
+                              title="Registrar Cobro"
+                            >
+                              <Wallet size={16} />
+                            </button>
+
+                            <button
                               onClick={() => toggleBlockCustomer(customer.id, customer.isBlocked)}
                               disabled={blockingId === customer.id}
                               className={`p-2 rounded-xl transition-all ${
@@ -1647,6 +1785,7 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
             </div>
           </div>
         </div>
+        )
       ) : activeTab === 'CREDIT_NOTES' ? (
         <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-xl overflow-hidden animate-in fade-in slide-in-from-bottom-4">
           <div className="px-8 py-6 border-b border-slate-100 bg-slate-50/50">
@@ -1730,6 +1869,66 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
         </div>
       ) : activeTab === 'HISTORY' ? (
         <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4">
+          {/* Resumen por Período: Día / Mes / Año */}
+          <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-xl overflow-hidden">
+            <div className="px-8 py-6 border-b border-slate-100 bg-slate-50/50 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <h2 className="font-black text-slate-800 uppercase tracking-tight text-lg flex items-center gap-2">
+                <Calculator className="text-emerald-500" size={20} /> Recaudación por Período
+              </h2>
+              <div className="flex bg-white p-1 rounded-xl border border-slate-200 shadow-sm w-fit">
+                {(['DAY', 'MONTH', 'YEAR'] as const).map(mode => (
+                  <button
+                    key={mode}
+                    onClick={() => setPeriodGrouping(mode)}
+                    className={`px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${periodGrouping === mode ? 'bg-slate-900 text-white shadow' : 'text-slate-500 hover:bg-slate-50'}`}
+                  >
+                    {mode === 'DAY' ? 'Por Día' : mode === 'MONTH' ? 'Por Mes' : 'Por Año'}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-6 bg-slate-50/50 border-b border-slate-100">
+              <div className="bg-white p-4 rounded-2xl border border-slate-100">
+                <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Total Filtrado</p>
+                <p className="text-2xl font-black text-slate-900 tracking-tighter">${filteredReceipts.reduce((s, r) => s + r.amount, 0).toLocaleString()}</p>
+              </div>
+              <div className="bg-white p-4 rounded-2xl border border-emerald-100">
+                <p className="text-[9px] font-black text-emerald-600 uppercase tracking-widest">Efectivo</p>
+                <p className="text-2xl font-black text-emerald-600 tracking-tighter">${filteredReceipts.reduce((s, r) => s + r.cashAmount, 0).toLocaleString()}</p>
+              </div>
+              <div className="bg-white p-4 rounded-2xl border border-blue-100">
+                <p className="text-[9px] font-black text-blue-600 uppercase tracking-widest">Transferencias</p>
+                <p className="text-2xl font-black text-blue-600 tracking-tighter">${filteredReceipts.reduce((s, r) => s + r.transferAmount, 0).toLocaleString()}</p>
+              </div>
+            </div>
+            <div className="overflow-x-auto max-h-72 overflow-y-auto">
+              <table className="w-full text-left">
+                <thead className="bg-slate-50 border-b border-slate-100 sticky top-0">
+                  <tr>
+                    <th className="px-8 py-3 text-[10px] font-black text-slate-400 uppercase tracking-widest">Período</th>
+                    <th className="px-8 py-3 text-[10px] font-black text-slate-400 uppercase tracking-widest text-center">Recibos</th>
+                    <th className="px-8 py-3 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Efectivo</th>
+                    <th className="px-8 py-3 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Transferencia</th>
+                    <th className="px-8 py-3 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">Total Cobrado</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {periodSummary.length === 0 ? (
+                    <tr><td colSpan={5} className="p-8 text-center text-xs font-bold text-slate-300 uppercase">Sin datos en el período</td></tr>
+                  ) : periodSummary.map(row => (
+                    <tr key={row.sortKey} className="hover:bg-slate-50">
+                      <td className="px-8 py-3 font-black text-slate-800 text-xs">{row.label}</td>
+                      <td className="px-8 py-3 text-center text-xs font-bold text-slate-500">{row.count}</td>
+                      <td className="px-8 py-3 text-right text-xs font-bold text-emerald-600">${row.cash.toLocaleString()}</td>
+                      <td className="px-8 py-3 text-right text-xs font-bold text-blue-600">${row.transfer.toLocaleString()}</td>
+                      <td className="px-8 py-3 text-right text-sm font-black text-slate-900">${row.total.toLocaleString()}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
           <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-xl overflow-hidden">
             <div className="px-8 py-6 border-b border-slate-100 bg-slate-50/50 flex items-center justify-between">
               <h2 className="font-black text-slate-800 uppercase tracking-tight text-lg flex items-center gap-2">
@@ -2142,7 +2341,6 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
                             const sessionReceipts = receipts.filter(r => new Date(r.createdAt) >= new Date(currentSession.openedAt));
                             const totalCash = sessionReceipts.reduce((acc, r) => acc + (r.cashAmount || 0), 0);
                             const totalTransfer = sessionReceipts.reduce((acc, r) => acc + (r.transferAmount || 0), 0);
-                            const totalIvaBoletas = sessionReceipts.reduce((acc, r) => acc + (r.ivaBoletasAmount || 0), 0);
                             const totalAmount = sessionReceipts.reduce((acc, r) => acc + r.amount, 0);
                             
                             const html = `
@@ -2158,13 +2356,9 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
                                   <span>EFECTIVO:</span>
                                   <strong>$${totalCash.toLocaleString()}</strong>
                                 </div>
-                                <div style="display: flex; justify-content: space-between; margin-bottom: 5px;">
+                                <div style="display: flex; justify-content: space-between; margin-bottom: 10px;">
                                   <span>TRANSFERENCIAS:</span>
                                   <strong>$${totalTransfer.toLocaleString()}</strong>
-                                </div>
-                                <div style="display: flex; justify-content: space-between; margin-bottom: 10px;">
-                                  <span>IVA BOLETAS:</span>
-                                  <strong>$${totalIvaBoletas.toLocaleString()}</strong>
                                 </div>
                                 <hr style="border-top: 1px dashed #000; margin: 15px 0;" />
                                 <div style="display: flex; justify-content: space-between; font-size: 18px;">
@@ -2283,23 +2477,13 @@ const CollectionView: React.FC<Props> = ({ orders, updateOrder, customers, setCu
                     </p>
                   </div>
 
-                  <div className="bg-purple-50 border border-purple-100 p-6 rounded-[2rem]">
-                    <div className="flex items-center gap-3 mb-2">
-                      <Percent className="text-purple-600" size={20} />
-                      <h3 className="text-[10px] font-black text-purple-600 uppercase tracking-widest">Iva Boletas</h3>
-                    </div>
-                    <p className="text-3xl font-black text-purple-700 tracking-tighter">
-                      ${receipts.filter(r => new Date(r.createdAt) >= new Date(currentSession.openedAt)).reduce((acc, r) => acc + (r.ivaBoletasAmount || 0), 0).toLocaleString()}
-                    </p>
-                  </div>
-
                   <div className="bg-slate-900 p-6 rounded-[2rem] shadow-xl">
                     <div className="flex items-center gap-3 mb-2">
                       <Calculator className="text-blue-400" size={20} />
                       <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Efectivo Esperado</h3>
                     </div>
                     <p className="text-3xl font-black text-white tracking-tighter">
-                      ${(currentSession.initialCash + receipts.filter(r => new Date(r.createdAt) >= new Date(currentSession.openedAt)).reduce((acc, r) => acc + (r.cashAmount || 0) + (r.ivaBoletasAmount || 0), 0)).toLocaleString()}
+                      ${(currentSession.initialCash + receipts.filter(r => new Date(r.createdAt) >= new Date(currentSession.openedAt)).reduce((acc, r) => acc + (r.cashAmount || 0), 0)).toLocaleString()}
                     </p>
                   </div>
                 </div>

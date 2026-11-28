@@ -1,23 +1,28 @@
+export const escapeHtml = (unsafe: string | number | null | undefined): string => {
+  if (unsafe === null || unsafe === undefined) return '';
+  return String(unsafe)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+};
 
 export const printHTML = (html: string) => {
-  // 1. Limpiar cualquier rastro del método anterior en el DOM para asegurar que no rompa el diseño
   const oldContainer = document.getElementById('print-container');
   if (oldContainer) oldContainer.remove();
   const oldStyle = document.getElementById('print-style');
   if (oldStyle) oldStyle.remove();
 
-  // 2. Abrir una nueva ventana para la impresión (método más seguro y compatible)
   const printWindow = window.open('', '_blank', 'width=400,height=600');
-  
+
   if (!printWindow) {
     alert("El navegador bloqueó la impresión. Por favor, permite las ventanas emergentes (pop-ups) para este sitio.");
     return;
   }
 
-  // 3. Limpiar las clases CSS cacheadas del método anterior
   const cleanHtml = html.replace(/#print-container /g, '');
 
-  // 4. Escribir el contenido en la nueva ventana
   printWindow.document.open();
   printWindow.document.write(`
     <!DOCTYPE html>
@@ -25,19 +30,18 @@ export const printHTML = (html: string) => {
       <head>
         <title>Impresión de Ticket</title>
         <style>
-          /* Configuración estricta para impresora térmica de 80mm */
-          @page { 
-            margin: 0; 
-            size: 80mm auto; 
+          @page {
+            margin: 0;
+            size: 80mm auto;
           }
-          body { 
-            margin: 0; 
-            padding: 0; 
-            background: white; 
+          body {
+            margin: 0;
+            padding: 0;
+            background: white;
             color: #000000 !important;
             font-family: Arial, sans-serif !important;
             font-weight: 700 !important;
-            font-size: 16px !important; 
+            font-size: 16px !important;
             width: 80mm;
           }
           .thermal-ticket-wrapper * {
@@ -50,7 +54,6 @@ export const printHTML = (html: string) => {
             box-sizing: border-box;
             padding: 2mm;
           }
-          /* Asegurar que el contenido no desborde */
           img, table { max-width: 100%; }
         </style>
       </head>

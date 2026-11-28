@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { Product, Customer, Order, OrderStatus, OrderItem, UserRole, PaymentReceipt, GateEntry, OrderStatusLabels } from '../types';
 import { supabase } from '../supabase';
-import { printHTML } from '../utils/print';
+import { printHTML, escapeHtml } from '../utils/print';
 
 interface Props {
   addOrder: (o: Order) => Promise<void>;
@@ -58,7 +58,21 @@ const DistributorView: React.FC<Props> = ({ addOrder, customers, products, order
       .order('created_at', { ascending: false });
     
     if (!error && data) {
-      setReceipts(data);
+      const mapped: PaymentReceipt[] = data.map((r: any) => ({
+        id: String(r.id),
+        customerId: String(r.customer_id),
+        customerName: r.customer_name || 'Desconocido',
+        amount: Number(r.amount || 0),
+        cashAmount: Number(r.cash_amount || 0),
+        transferAmount: Number(r.transfer_amount || 0),
+        ivaBoletasAmount: Number(r.iva_boletas_amount || 0),
+        paymentMode: (r.payment_mode as 'FIFO' | 'MANUAL') || 'FIFO',
+        orderIds: Array.isArray(r.order_ids) ? r.order_ids : [],
+        collectedBy: r.collected_by || 'N/A',
+        details: r.details,
+        createdAt: r.created_at
+      }));
+      setReceipts(mapped);
     }
   };
 
@@ -91,7 +105,7 @@ const DistributorView: React.FC<Props> = ({ addOrder, customers, products, order
       <div class="flex"><span>RECIBO:</span> <span>#${receipt.id.toString().substr(0,8).toUpperCase()}</span></div>
       <div class="line"></div>
       <div class="bold">CLIENTE:</div>
-      <div>${receipt.customerName}</div>
+      <div>${escapeHtml(receipt.customerName)}</div>
       <div class="line"></div>
       <div class="bold">DETALLE DE PAGO:</div>
       <div class="flex"><span>EFECTIVO:</span> <span>$${receipt.cashAmount.toLocaleString()}</span></div>

@@ -2,7 +2,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Truck, CheckCircle, Signature, RotateCcw } from 'lucide-react';
 import { Order, OrderStatus, Product, GateEntry, Customer, UserRole, AppUser } from '../types';
-import { printHTML } from '../utils/print';
+import { printHTML, escapeHtml } from '../utils/print';
 
 interface Props {
   orders: Order[];
@@ -43,16 +43,14 @@ const DispatchView: React.FC<Props> = ({ orders, updateOrder, products, gateEntr
   const filterOrders = (ordersToFilter: Order[]) => {
     return ordersToFilter.filter(o => {
       const matchesSearch = o.customerName.toLowerCase().includes(searchTerm.toLowerCase()) || 
-                           o.id.includes(searchTerm.toLowerCase());
+                           o.id.includes(searchTerm.toLowerCase()) ||
+                           (o.documentNumber || '').toLowerCase().includes(searchTerm.toLowerCase());
       
-      // Basic heuristic for customer type based on name or price list if available
-      // Since we don't have explicit customer type in Order, we'll assume 'Distribuidor' if name contains it
-      // or 'Sucursal' if name contains it. Otherwise 'OTHER'.
-      // A better approach would be to join with Customer table, but for now we use name.
-      
+      const cust = customers.find(c => c.id === o.customerId);
+      const custType = cust?.customerType || 'DISTRIBUIDOR';
       let type = 'OTHER';
-      if (o.customerName.toLowerCase().includes('dist')) type = 'DISTRIBUTOR';
-      else if (o.customerName.toLowerCase().includes('sucursal') || o.customerName.toLowerCase().includes('local')) type = 'SUCURSAL';
+      if (custType === 'DISTRIBUIDOR') type = 'DISTRIBUTOR';
+      else if (custType === 'SUCURSAL') type = 'SUCURSAL';
       
       const matchesType = customerTypeFilter === 'ALL' || type === customerTypeFilter;
 
@@ -71,7 +69,7 @@ const DispatchView: React.FC<Props> = ({ orders, updateOrder, products, gateEntr
       const subtotal = item.quantity * item.unitPrice;
       return `
         <tr>
-          <td colspan="4" class="product-name">${product?.name || 'Producto Desconocido'}</td>
+          <td colspan="4" class="product-name">${escapeHtml(product?.name || 'Producto Desconocido')}</td>
         </tr>
         <tr>
           <td>${item.quantity}u.</td>
@@ -124,7 +122,7 @@ const DispatchView: React.FC<Props> = ({ orders, updateOrder, products, gateEntr
       </div>
       <div class="line"></div>
       <div class="info">
-        <p><strong>Cliente:</strong> ${order.customerName}</p>
+        <p><strong>Cliente:</strong> ${escapeHtml(order.customerName)}</p>
         <p><strong>Comanda:</strong> #ORD-${String(order.id).substr(0, 6).toUpperCase()}</p>
         <p><strong>Fecha Emisión:</strong> ${rDateStr}</p>
         ${order.deliveryDate ? `<p><strong>Para el Día:</strong> ${dDateStr}</p>` : ''}
