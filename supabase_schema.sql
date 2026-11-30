@@ -5,6 +5,8 @@
 -- ==========================================
 -- 1. LIMPIEZA DE ESTRUCTURA PREVIA
 -- ==========================================
+DROP TABLE IF EXISTS brands CASCADE;
+DROP TABLE IF EXISTS categories CASCADE;
 DROP TABLE IF EXISTS credit_note_items CASCADE;
 DROP TABLE IF EXISTS credit_notes CASCADE;
 DROP TABLE IF EXISTS payment_receipts CASCADE;
@@ -39,11 +41,33 @@ CREATE TABLE users (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
+-- Marcas y Categorías Maestras
+CREATE TABLE brands (
+    id TEXT PRIMARY KEY,
+    name TEXT UNIQUE NOT NULL,
+    is_active BOOLEAN DEFAULT TRUE,
+    sort_order INTEGER DEFAULT 0,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+CREATE TABLE categories (
+    id TEXT PRIMARY KEY,
+    name TEXT UNIQUE NOT NULL,
+    is_active BOOLEAN DEFAULT TRUE,
+    sort_order INTEGER DEFAULT 0,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
 -- Listas de Precios
 CREATE TABLE price_lists (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     description TEXT,
+    is_active BOOLEAN DEFAULT TRUE,
+    is_default BOOLEAN DEFAULT FALSE,
+    base_list_id TEXT REFERENCES price_lists(id) ON DELETE SET NULL,
+    markup_percentage DECIMAL(7,2) DEFAULT 0,
+    rounding_step INTEGER DEFAULT 10,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
@@ -51,10 +75,16 @@ CREATE TABLE price_lists (
 -- Productos
 CREATE TABLE products (
     id TEXT PRIMARY KEY,
+    sku TEXT,
     name TEXT NOT NULL,
     brand TEXT,
     category TEXT,
     barcode TEXT,
+    unit TEXT DEFAULT 'UN',
+    units_per_pack INTEGER DEFAULT 1,
+    cost_price DECIMAL(12,2) DEFAULT 0,
+    tax_rate DECIMAL(5,2) DEFAULT 21.00,
+    is_active BOOLEAN DEFAULT TRUE,
     bonus_enabled BOOLEAN DEFAULT TRUE,
     bonus_threshold INTEGER DEFAULT 20,
     bonus_percentage INTEGER DEFAULT 10,
@@ -76,6 +106,10 @@ CREATE TABLE price_history (
     price_list_id TEXT REFERENCES price_lists(id) ON DELETE CASCADE,
     product_id TEXT REFERENCES products(id) ON DELETE CASCADE,
     price DECIMAL(12,2) NOT NULL,
+    old_price DECIMAL(12,2),
+    new_price DECIMAL(12,2),
+    changed_by TEXT,
+    reason TEXT DEFAULT 'MANUAL',
     effective_date TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
@@ -87,6 +121,8 @@ CREATE TABLE price_update_jobs (
     brand TEXT,
     operation TEXT NOT NULL, -- 'PERCENTAGE' | 'FIXED'
     value DECIMAL(12,2) NOT NULL,
+    round_step INTEGER DEFAULT 10,
+    created_by TEXT,
     status TEXT DEFAULT 'PENDING', -- 'PENDING' | 'COMPLETED' | 'CANCELLED'
     scheduled_for TIMESTAMP WITH TIME ZONE NOT NULL,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
@@ -699,10 +735,258 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.round_price_step(p_value DECIMAL, p_step INTEGER)
+RETURNS DECIMAL
+LANGUAGE plpgsql
+IMMUTABLE
+AS $$
+BEGIN
+  IF p_value IS NULL OR p_value <= 0 THEN
+    RETURN 0;
+  END IF;
+  IF p_step IS NULL OR p_step <= 0 THEN
+    RETURN ROUND(p_value, 2);
+  END IF;
+  RETURN ROUND(p_value / p_step) * p_step;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.sync_derived_price_lists(
+  p_base_list_id TEXT,
+  p_changed_by TEXT DEFAULT 'SISTEMA',
+  p_product_id TEXT DEFAULT NULL
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_derived RECORD;
+  v_row RECORD;
+  v_new_price DECIMAL(12,2);
+  v_old_price DECIMAL(12,2);
+  v_updated_count INTEGER := 0;
+BEGIN
+  IF NOT public.is_approved_user() THEN
+    RAISE EXCEPTION 'No autorizado';
+  END IF;
+
+  FOR v_derived IN
+    SELECT id, markup_percentage, rounding_step
+    FROM public.price_lists
+    WHERE base_list_id = p_base_list_id
+      AND is_active = TRUE
+  LOOP
+    FOR v_row IN
+      SELECT
+        bp.product_id,
+        bp.price AS base_price,
+        COALESCE(dp.price, 0) AS current_derived_price
+      FROM public.product_prices bp
+      LEFT JOIN public.product_prices dp
+        ON dp.product_id = bp.product_id AND dp.price_list_id = v_derived.id
+      WHERE bp.price_list_id = p_base_list_id
+        AND (p_product_id IS NULL OR bp.product_id = p_product_id)
+    LOOP
+      v_old_price := COALESCE(v_row.current_derived_price, 0);
+      v_new_price := public.round_price_step(
+        v_row.base_price * (1 + COALESCE(v_derived.markup_percentage, 0) / 100.0),
+        COALESCE(v_derived.rounding_step, 10)
+      );
+
+      IF v_new_price <> v_old_price THEN
+        INSERT INTO public.price_history (price_list_id, product_id, price, old_price, new_price, changed_by, reason, effective_date)
+        VALUES (v_derived.id, v_row.product_id, v_old_price, v_old_price, v_new_price, p_changed_by, 'DERIVED_SYNC', NOW());
+
+        INSERT INTO public.product_prices (product_id, price_list_id, price)
+        VALUES (v_row.product_id, v_derived.id, v_new_price)
+        ON CONFLICT (product_id, price_list_id)
+        DO UPDATE SET price = EXCLUDED.price;
+
+        v_updated_count := v_updated_count + 1;
+      END IF;
+    END LOOP;
+
+    UPDATE public.price_lists SET updated_at = NOW() WHERE id = v_derived.id;
+  END LOOP;
+
+  RETURN v_updated_count;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.apply_massive_price_update(
+  p_list_id TEXT,
+  p_category TEXT DEFAULT NULL,
+  p_brand TEXT DEFAULT NULL,
+  p_operation TEXT DEFAULT 'PERCENTAGE',
+  p_value DECIMAL DEFAULT 0,
+  p_round_step INTEGER DEFAULT 10,
+  p_changed_by TEXT DEFAULT 'SISTEMA',
+  p_reason TEXT DEFAULT 'MASSIVE_UPDATE'
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_list RECORD;
+  v_prod RECORD;
+  v_old_price DECIMAL(12,2);
+  v_raw_price DECIMAL(12,2);
+  v_new_price DECIMAL(12,2);
+  v_updated_count INTEGER := 0;
+  v_derived_count INTEGER := 0;
+BEGIN
+  IF NOT public.is_approved_user() THEN
+    RAISE EXCEPTION 'No autorizado';
+  END IF;
+
+  FOR v_list IN
+    SELECT id FROM public.price_lists
+    WHERE is_active = TRUE
+      AND (p_list_id = 'ALL' OR id = p_list_id)
+      AND (p_list_id <> 'ALL' OR base_list_id IS NULL)
+  LOOP
+    FOR v_prod IN
+      SELECT p.id, COALESCE(pp.price, 0) AS current_price
+      FROM public.products p
+      LEFT JOIN public.product_prices pp
+        ON pp.product_id = p.id AND pp.price_list_id = v_list.id
+      WHERE p.is_active = TRUE
+        AND (p_category IS NULL OR p_category = 'ALL' OR p.category = p_category)
+        AND (p_brand IS NULL OR p_brand = 'ALL' OR p.brand = p_brand)
+    LOOP
+      v_old_price := COALESCE(v_prod.current_price, 0);
+      IF p_operation = 'PERCENTAGE' THEN
+        v_raw_price := v_old_price * (1 + p_value / 100.0);
+      ELSE
+        v_raw_price := v_old_price + p_value;
+      END IF;
+      v_new_price := public.round_price_step(v_raw_price, p_round_step);
+
+      IF v_new_price <> v_old_price THEN
+        INSERT INTO public.price_history (price_list_id, product_id, price, old_price, new_price, changed_by, reason, effective_date)
+        VALUES (v_list.id, v_prod.id, v_old_price, v_old_price, v_new_price, p_changed_by, p_reason, NOW());
+
+        INSERT INTO public.product_prices (product_id, price_list_id, price)
+        VALUES (v_prod.id, v_list.id, v_new_price)
+        ON CONFLICT (product_id, price_list_id)
+        DO UPDATE SET price = EXCLUDED.price;
+
+        v_updated_count := v_updated_count + 1;
+      END IF;
+    END LOOP;
+
+    UPDATE public.price_lists SET updated_at = NOW() WHERE id = v_list.id;
+    v_derived_count := v_derived_count + public.sync_derived_price_lists(v_list.id, p_changed_by, NULL);
+  END LOOP;
+
+  RETURN jsonb_build_object(
+    'updated_count', v_updated_count,
+    'derived_updated_count', v_derived_count
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.process_due_price_jobs(
+  p_executed_by TEXT DEFAULT 'SISTEMA'
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_job RECORD;
+  v_processed INTEGER := 0;
+BEGIN
+  IF NOT public.is_approved_user() THEN
+    RAISE EXCEPTION 'No autorizado';
+  END IF;
+
+  FOR v_job IN
+    SELECT * FROM public.price_update_jobs
+    WHERE status = 'PENDING'
+      AND scheduled_for <= NOW()
+    ORDER BY scheduled_for ASC
+    FOR UPDATE SKIP LOCKED
+  LOOP
+    PERFORM public.apply_massive_price_update(
+      v_job.price_list_id,
+      v_job.category,
+      v_job.brand,
+      v_job.operation,
+      v_job.value,
+      COALESCE(v_job.round_step, 10),
+      COALESCE(v_job.created_by, p_executed_by),
+      'SCHEDULED_JOB'
+    );
+
+    UPDATE public.price_update_jobs SET status = 'COMPLETED' WHERE id = v_job.id;
+    v_processed := v_processed + 1;
+  END LOOP;
+
+  RETURN v_processed;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.clone_price_list(
+  p_source_list_id TEXT,
+  p_new_list_id TEXT,
+  p_name TEXT,
+  p_description TEXT DEFAULT '',
+  p_is_derived BOOLEAN DEFAULT FALSE,
+  p_markup_percentage DECIMAL DEFAULT 0,
+  p_rounding_step INTEGER DEFAULT 10
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_copied INTEGER := 0;
+BEGIN
+  IF NOT public.is_approved_user() THEN
+    RAISE EXCEPTION 'No autorizado';
+  END IF;
+
+  INSERT INTO public.price_lists (
+    id, name, description, is_active, is_default,
+    base_list_id, markup_percentage, rounding_step, updated_at
+  ) VALUES (
+    p_new_list_id, p_name, p_description, TRUE, FALSE,
+    CASE WHEN p_is_derived THEN p_source_list_id ELSE NULL END,
+    COALESCE(p_markup_percentage, 0),
+    COALESCE(p_rounding_step, 10),
+    NOW()
+  );
+
+  INSERT INTO public.product_prices (product_id, price_list_id, price)
+  SELECT
+    p.id,
+    p_new_list_id,
+    public.round_price_step(
+      COALESCE(pp.price, 0) * (1 + COALESCE(p_markup_percentage, 0) / 100.0),
+      COALESCE(p_rounding_step, 10)
+    )
+  FROM public.products p
+  LEFT JOIN public.product_prices pp
+    ON pp.product_id = p.id AND pp.price_list_id = p_source_list_id;
+
+  GET DIAGNOSTICS v_copied = ROW_COUNT;
+  RETURN jsonb_build_object('list_id', p_new_list_id, 'copied_products', v_copied);
+END;
+$$;
+
 -- ==========================================
 -- 5. POLÍTICAS RLS (ROW LEVEL SECURITY)
 -- ==========================================
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE brands ENABLE ROW LEVEL SECURITY;
+ALTER TABLE categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE price_lists ENABLE ROW LEVEL SECURITY;
 ALTER TABLE products ENABLE ROW LEVEL SECURITY;
 ALTER TABLE product_prices ENABLE ROW LEVEL SECURITY;
@@ -731,6 +1015,8 @@ CREATE POLICY "users_admin_delete" ON users FOR DELETE
   USING (public.is_admin_user());
 
 -- Políticas para tablas operativas (requieren usuario aprobado y autenticado)
+CREATE POLICY "approved_all_brands" ON brands FOR ALL USING (public.is_approved_user()) WITH CHECK (public.is_approved_user());
+CREATE POLICY "approved_all_categories" ON categories FOR ALL USING (public.is_approved_user()) WITH CHECK (public.is_approved_user());
 CREATE POLICY "approved_all_price_lists" ON price_lists FOR ALL USING (public.is_approved_user()) WITH CHECK (public.is_approved_user());
 CREATE POLICY "approved_all_products" ON products FOR ALL USING (public.is_approved_user()) WITH CHECK (public.is_approved_user());
 CREATE POLICY "approved_all_product_prices" ON product_prices FOR ALL USING (public.is_approved_user()) WITH CHECK (public.is_approved_user());
@@ -751,10 +1037,27 @@ CREATE POLICY "approved_all_document_sequences" ON document_sequences FOR ALL US
 -- ==========================================
 -- 6. CARGA DE DATOS MAESTROS (SEEDING)
 -- ==========================================
-INSERT INTO price_lists (id, name, description) VALUES
-('l1', 'Distribuidores', 'Precio para canales de distribución externos'),
-('l2', 'Supermercados', 'Grandes superficies y cadenas'),
-('l3', 'Sucursales', 'Venta directa en locales propios');
+INSERT INTO brands (id, name, is_active, sort_order) VALUES
+('b-fornarina', 'La Fornarina', TRUE, 1),
+('b-villecco', 'Villecco', TRUE, 2);
+
+INSERT INTO categories (id, name, is_active, sort_order) VALUES
+('cat-especialidades', 'ESPECIALIDADES', TRUE, 1),
+('cat-saludables', 'PANES SALUDABLES', TRUE, 2),
+('cat-galleteria', 'GALLETERIA', TRUE, 3),
+('cat-miga', 'MIGA FRACCIONADO', TRUE, 4),
+('cat-prepizzas', 'PREPIZZAS', TRUE, 5),
+('cat-moldes', 'MOLDES', TRUE, 6),
+('cat-pandulce', 'PAN DULCE', TRUE, 7),
+('cat-panrallado', 'PAN RALLADO', TRUE, 8),
+('cat-parrilleros', 'PARRILLEROS', TRUE, 9),
+('cat-tostadas', 'TOSTADAS', TRUE, 10),
+('cat-panaderia', 'PANADERIA', TRUE, 11);
+
+INSERT INTO price_lists (id, name, description, is_active, is_default) VALUES
+('l1', 'Distribuidores', 'Precio para canales de distribución externos', TRUE, TRUE),
+('l2', 'Supermercados', 'Grandes superficies y cadenas', TRUE, FALSE),
+('l3', 'Sucursales', 'Venta directa en locales propios', TRUE, FALSE);
 
 INSERT INTO products (id, name, brand, category, bonus_enabled) VALUES
 ('p1', 'Pan de Molde Blanco', 'La Fornarina', 'Panificados', true),

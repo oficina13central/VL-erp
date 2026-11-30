@@ -148,6 +148,11 @@ const App: React.FC = () => {
           id: l.id,
           name: l.name,
           description: l.description || '',
+          isActive: l.is_active ?? true,
+          isDefault: l.is_default ?? false,
+          baseListId: l.base_list_id ?? null,
+          markupPercentage: l.markup_percentage !== null && l.markup_percentage !== undefined ? Number(l.markup_percentage) : 0,
+          roundingStep: l.rounding_step !== null && l.rounding_step !== undefined ? Number(l.rounding_step) : 10,
           updatedAt: l.updated_at || new Date().toISOString()
         })));
       }
@@ -181,10 +186,16 @@ const App: React.FC = () => {
           });
           return {
             id: p.id,
+            sku: p.sku || undefined,
             name: p.name,
-            brand: p.brand as 'La Fornarina' | 'Villecco',
-            category: p.category,
+            brand: p.brand || 'La Fornarina',
+            category: p.category || 'ESPECIALIDADES',
             barcode: p.barcode || undefined,
+            unit: (p.unit as Product['unit']) || 'UN',
+            unitsPerPack: p.units_per_pack ? Number(p.units_per_pack) : 1,
+            costPrice: p.cost_price !== null && p.cost_price !== undefined ? Number(p.cost_price) : 0,
+            taxRate: p.tax_rate !== null && p.tax_rate !== undefined ? Number(p.tax_rate) : 21,
+            isActive: p.is_active ?? true,
             bonusEnabled: p.bonus_enabled,
             bonusThreshold: p.bonus_threshold,
             bonusPercentage: p.bonus_percentage,

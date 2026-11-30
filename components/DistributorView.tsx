@@ -131,8 +131,11 @@ const DistributorView: React.FC<Props> = ({ addOrder, customers, products, order
   const FALLBACK_PERCENTAGE = 10;
 
   const filteredProducts = products.filter(p => 
-    p.name.toLowerCase().includes(search.toLowerCase()) || 
-    p.brand.toLowerCase().includes(search.toLowerCase())
+    p.isActive !== false && (
+      p.name.toLowerCase().includes(search.toLowerCase()) || 
+      p.brand.toLowerCase().includes(search.toLowerCase()) ||
+      (p.sku && p.sku.toLowerCase().includes(search.toLowerCase()))
+    )
   );
 
   const updateCart = (id: string, delta: number) => {
@@ -202,6 +205,13 @@ const DistributorView: React.FC<Props> = ({ addOrder, customers, products, order
 
   const handleSendOrder = async () => {
     if (items.length === 0) return;
+
+    const zeroPriceItem = items.find(i => i.unitPrice <= 0);
+    if (zeroPriceItem) {
+      const pName = products.find(p => p.id === zeroPriceItem.productId)?.name || zeroPriceItem.productId;
+      alert(`El producto "${pName}" no tiene precio asignado en tu lista ($0). Comunicarse con Administración.`);
+      return;
+    }
 
     if (myCustomer?.creditLimit) {
       if ((myCustomer.balance || 0) + subtotal > myCustomer.creditLimit) {

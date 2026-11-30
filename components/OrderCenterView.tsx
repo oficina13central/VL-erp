@@ -617,6 +617,13 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
 
     const { total, items } = calculateOrderTotals(selectedCustomerId);
 
+    const zeroPriceItem = items.find(i => i.unitPrice <= 0);
+    if (zeroPriceItem) {
+      const pName = products.find(p => p.id === zeroPriceItem.productId)?.name || zeroPriceItem.productId;
+      alert(`No se puede guardar el pedido: "${pName}" tiene precio $0 en la lista del cliente.`);
+      return;
+    }
+
     if (!editingOrder && customer.creditLimit !== undefined && customer.creditLimit !== null && customer.creditLimit > 0) {
       if (customer.balance + total > customer.creditLimit) {
         const errorMsg = "Límite de crédito excedido. Comunicarse con Administracion";
@@ -1266,8 +1273,8 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
                   </div>
                   
                   <div className="divide-y divide-slate-100 max-h-[50vh] overflow-y-auto custom-scrollbar">
-                    {products.filter(p => p.name.toLowerCase().includes(productSearchQuery.toLowerCase()) || p.brand.toLowerCase().includes(productSearchQuery.toLowerCase())).length > 0 ? (
-                      products.filter(p => p.name.toLowerCase().includes(productSearchQuery.toLowerCase()) || p.brand.toLowerCase().includes(productSearchQuery.toLowerCase())).map(p => {
+                    {products.filter(p => p.isActive !== false && (p.name.toLowerCase().includes(productSearchQuery.toLowerCase()) || p.brand.toLowerCase().includes(productSearchQuery.toLowerCase()) || (p.sku && p.sku.toLowerCase().includes(productSearchQuery.toLowerCase())))).length > 0 ? (
+                      products.filter(p => p.isActive !== false && (p.name.toLowerCase().includes(productSearchQuery.toLowerCase()) || p.brand.toLowerCase().includes(productSearchQuery.toLowerCase()) || (p.sku && p.sku.toLowerCase().includes(productSearchQuery.toLowerCase())))).map(p => {
                         const cust = customers.find(c => c.id === selectedCustomerId);
                         const listId = cust?.priceListId || 'l1';
                         const unitPrice = p.prices?.[listId] || 0;
@@ -1582,7 +1589,7 @@ const OrderCenterView: React.FC<Props> = ({ orders, updateOrder, addOrder, produ
       )}
       {activeTab === 'PRODUCTS' && (
         <div className="animate-in fade-in slide-in-from-bottom-4">
-          <ProductManagement products={products} priceLists={priceLists} onRefresh={onRefresh} />
+          <ProductManagement products={products} priceLists={priceLists} onRefresh={onRefresh} currentUser={currentUser} />
         </div>
       )}
 

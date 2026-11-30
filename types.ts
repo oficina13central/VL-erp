@@ -84,12 +84,34 @@ export interface BonusConfig {
   percentage: number;
 }
 
-export interface Product {
+export type ProductUnit = 'UN' | 'KG' | 'CAJA' | 'PACK';
+
+export interface BrandItem {
   id: string;
   name: string;
-  brand: 'La Fornarina' | 'Villecco';
+  isActive: boolean;
+  sortOrder?: number;
+}
+
+export interface CategoryItem {
+  id: string;
+  name: string;
+  isActive: boolean;
+  sortOrder?: number;
+}
+
+export interface Product {
+  id: string;
+  sku?: string;
+  name: string;
+  brand: string;
   category: string;
   barcode?: string;
+  unit?: ProductUnit;
+  unitsPerPack?: number;
+  costPrice?: number;
+  taxRate?: number;
+  isActive?: boolean;
   bonusEnabled: boolean;
   bonusThreshold?: number; 
   bonusPercentage?: number;
@@ -100,6 +122,11 @@ export interface PriceList {
   id: string;
   name: string;
   description: string;
+  isActive?: boolean;
+  isDefault?: boolean;
+  baseListId?: string | null;
+  markupPercentage?: number;
+  roundingStep?: number;
   updatedAt: string;
 }
 
@@ -108,6 +135,10 @@ export interface PriceHistory {
   priceListId: string;
   productId: string;
   price: number;
+  oldPrice?: number;
+  newPrice?: number;
+  changedBy?: string;
+  reason?: string;
   effectiveDate: string;
 }
 
@@ -221,6 +252,8 @@ export interface PriceUpdateJob {
   brand?: string;
   operation: 'PERCENTAGE' | 'FIXED';
   value: number;
+  roundStep?: number;
+  createdBy?: string;
   status: 'PENDING' | 'COMPLETED' | 'CANCELLED';
   scheduledFor: string;
   createdAt: string;
